@@ -281,7 +281,7 @@ export class RecipeBox {
       next.textContent = i === flat.length - 1 ? 'Done ✓' : 'Next ›';
     };
     const go = (d) => { if (i + d >= flat.length) { close(); return; } i = Math.max(0, i + d); draw(); };
-    const onKey = (e) => { if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'Escape') close(); };
+    const onKey = (e) => { if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); } else if (e.key === 'Escape') close(); };
     const close = () => { for (const stop of [...running]) stop(); lock?.release?.().catch(() => {}); window.removeEventListener('keydown', onKey); el.remove(); };
     const el = h('div', { class: 'fam-cook' },
       h('div', { class: 'fam-cook-top' }, h('b', {}, r.title), counter, h('div', { class: 'fam-spacer' }), h('button', { class: 'fam-icon-btn', 'aria-label': 'Close cook mode', html: ICONS.close, onclick: () => close() })),

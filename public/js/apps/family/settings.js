@@ -8,6 +8,7 @@ import { portal, state, appPref } from '../../api.js';
 import { familyAuth, DEFAULT_QUICK_PICKS, DEFAULT_EXTRA_CHORES } from './store.js';
 import { describeChoreRepeat, PARTS, DAY_SHORT } from './dates.js';
 import { MODES, deviceTheme, setDeviceTheme, mode as themeMode } from './theme.js';
+import { TV_MODES, TV_SIZES, tvSetting, setTvSetting, tvSize, setTvSize, tvOn, looksLikeTv } from './tv.js';
 
 const PROVIDERS = [
   ['Google Calendar', 'On a computer, open Google Calendar → Settings → pick the calendar → “Integrate calendar” → copy the “Secret address in iCal format”.'],
@@ -396,6 +397,7 @@ export class SettingsView {
     const slots = new Set(s.mealSlots || ['breakfast', 'lunch', 'dinner']);
     body.append(
       this.appearanceCard(),
+      this.app.standalone ? this.tvCard() : null,
       this.card('Family', field('Family name', famName), field('Colour for events that are for everyone', colorPicker(famColor, (c) => { famColor = c; this.save({ familyColor: c }, null); })),
         field('Open on', startPage), field('Weeks start on', week),
         toggle('Show events for everyone when viewing one person', s.showFamilyEvents !== false, (v) => this.save({ showFamilyEvents: v }))),
@@ -434,6 +436,16 @@ export class SettingsView {
       field('This screen', here, `Kept on this device only. Automatic ${auto}. The ☀️/🌙 button at the top switches it too.`),
       field('Family default', fam, parent ? 'For every screen that uses the family’s setting.' : 'Only a parent can change this.'),
       night ? h('div', { class: 'fam-row-wrap' }, field('Dark from', from), field('Light again at', to)) : null);
+  }
+
+  // TV mode, for this screen only: moving with the remote's arrows, Back, bigger text, screen kept on.
+  tvCard() {
+    const mode = select(TV_MODES, tvSetting(), { onchange: (e) => { setTvSetting(e.target.value); this.render(this.el); } });
+    const size = select(TV_SIZES, tvSize(), { disabled: !tvOn(), onchange: (e) => setTvSize(e.target.value) });
+    const now = tvOn() ? 'TV mode is on here.' : looksLikeTv() ? 'This looks like a TV, but TV mode is off here.' : 'TV mode is off here.';
+    return this.card('TV',
+      field('TV mode on this screen', mode, `${now} Kept on this device only. With it on, the remote’s arrows move around, OK presses, Back closes what’s open, and the screen stays on.`),
+      field('Text size', size, tvOn() ? 'How big things are on the TV.' : 'Turn TV mode on to choose a size.'));
   }
 
   // Mealie: recipes imported from the family's own Mealie server, kept in step on a schedule.

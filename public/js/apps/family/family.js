@@ -16,6 +16,7 @@ import { SettingsView } from './settings.js';
 import { avatar, sheet, ICONS, weatherIcon, setParentSession, watchKeyboard } from './shared.js';
 import { expand, addDays, fmtTime } from './dates.js';
 import { themeWatcher, isDark, setDeviceTheme, themeIcon } from './theme.js';
+import { tvHooks } from './tv.js';
 
 let cssLoaded = false;
 const loadCss = () => {
@@ -104,6 +105,15 @@ class FamilyOrganizer {
     // Keep the browser's time zone, so the phone calendar address uses the family's local time.
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (tz && this.store.settings.timeZone !== tz && !this.store.settings.timeZoneFixed) this.store.setSettings({ timeZone: tz }).catch(() => {});
+    // TV mode's Back, once nothing is open: the start page first, then leave.
+    if (this.standalone) {
+      tvHooks({ back: () => {
+        const home = this.store.settings.startPage || 'calendar';
+        if (this.tab === home) return false;
+        this.go(home);
+        return true;
+      } });
+    }
     this.unsub = this.store.on((what) => this.changed(what));
     this.store.start();
     this.loadWeather();

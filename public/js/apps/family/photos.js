@@ -50,7 +50,7 @@ export class PhotosView {
     this.photos().then((list) => {
       if (!grid.isConnected) return;
       clear(grid, list.length ? list.map((p) => h('figure', { class: 'fam-photo' },
-        h('img', { src: p.url, alt: p.caption || p.name || '', loading: 'lazy', onclick: () => this.app.frame(list.indexOf(p)) }),
+        h('img', { src: p.url, alt: p.caption || p.name || '', loading: 'lazy', tabindex: '0', role: 'button', onclick: () => this.app.frame(list.indexOf(p)), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.app.frame(list.indexOf(p)); } } }),
         p.folder ? null : h('button', { class: 'fam-photo-del fam-icon-btn', title: 'Remove', html: ICONS.trash, onclick: () => this.remove(p) }),
         p.caption ? h('figcaption', {}, p.caption) : null))
         : h('div', { class: 'fam-empty' }, h('div', { class: 'fam-empty-emoji' }, '🖼️'), 'Add family photos to show in the photo frame. Drag them here, or use a shared folder.', h('button', { class: 'fam-btn primary', onclick: () => fileIn.click() }, 'Add photos')));

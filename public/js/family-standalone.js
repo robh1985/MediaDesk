@@ -6,6 +6,7 @@ import { familyApp } from './apps/family/family.js';
 import { familyAuth } from './apps/family/store.js';
 import { deviceTheme } from './apps/family/theme.js';
 import { watchKeyboard } from './apps/family/shared.js';
+import { applyTv, tvFromAddress } from './apps/family/tv.js';
 
 const root = document.getElementById('family');
 const params = new URLSearchParams(location.search);
@@ -33,6 +34,9 @@ const theme = () => {
 };
 // Sign-in and the organizer stay above the phone's keyboard.
 watchKeyboard();
+// On a TV: moved around with the remote, text sized for the couch (?tv=1 / ?tv=0 forces it here).
+tvFromAddress(params);
+applyTv();
 theme();
 dark.addEventListener?.('change', theme);
 

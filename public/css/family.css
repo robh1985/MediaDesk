@@ -1216,3 +1216,14 @@ html.fam-kb-open .fam-auth { padding-bottom: calc(40px + var(--fam-kb)); }
 .fam-gift-size-row > select.fam-input { flex: 1 1 0; min-width: 0; }
 .fam-gift-size-other[hidden] { display: none; }
 @media (max-width: 760px) { .fam-gift-new { padding: 0 12px; } }
+
+/* TV mode (tv.js): driven by the remote, so whatever has focus is always plain to see from the couch. */
+.fam-tv :is(.fam, .fam-auth, .dialog, .context-menu) :focus:not(.fam-frame, .fam-sleep, .fam-toggle input) {
+  outline: 4px solid var(--f-accent, #1c7ed6); outline-offset: 3px;
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--f-accent, #1c7ed6) 28%, transparent);
+  z-index: 3; opacity: 1 !important;
+}
+.fam-tv .fam-toggle:focus-within { outline: 4px solid var(--f-accent, #1c7ed6); outline-offset: 4px; border-radius: 10px; }
+.fam-tv .fam-frame:focus, .fam-tv .fam-sleep:focus { outline: none; }
+.fam-tv :is(.fam, .fam-auth) * { scroll-margin: 14px; }
+.fam-tv-awake { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; z-index: -1; }
