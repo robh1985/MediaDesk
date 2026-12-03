@@ -46,6 +46,10 @@ function dialog(title, body, { wide = false } = {}) {
 
 // --- Sending a library book to the Kindle app ---------------------------------------------------
 
+// The Kindles ticked last time, on this device (a convenience only).
+function lastPicked() { try { return JSON.parse(localStorage.getItem('mediadesk.kindlePicked') || '[]'); } catch { return []; } }
+function rememberPicked(list) { try { localStorage.setItem('mediadesk.kindlePicked', JSON.stringify(list)); } catch { /* not kept */ } }
+
 // b: a library book, or a book file in a shared folder ({ shared: { root, path }, title, format }).
 // ctx.lib needs tools.calibre and sendToKindle (the library, or /portal/ebooks/kindle/status).
 export function kindleDialog(app, b) {
@@ -61,8 +65,18 @@ export function kindleDialog(app, b) {
   const fileType = asIs ? (b.format === 'azw3' ? 'AZW3' : b.format === 'mobi' ? 'MOBI' : b.format.toUpperCase()) : 'AZW3';
   // Email: Amazon takes EPUB, PDF, Word, RTF and text; others are converted.
   const emailAsIs = SEND_TO_KINDLE.has(b.format);
-  const canEmail = Boolean(lib.sendToKindle) && (emailAsIs || calibre);
+  // Which Kindles: everyone can have several Send-to-Kindle addresses (one per device or Amazon account).
+  const devices = lib.kindleDevices || (lib.sendToKindle ? [{ name: 'Kindle', email: lib.sendToKindle }] : []);
+  const picked = new Set(lastPicked().filter((e) => devices.some((d) => d.email === e)));
+  if (!picked.size && devices.length) picked.add(devices[0].email);
+  const chosen = () => devices.filter((d) => picked.has(d.email));
+  const names = () => chosen().map((d) => (devices.length > 1 ? d.name : d.email)).join(', ');
+  const canEmail = devices.length > 0 && (emailAsIs || calibre);
   const status = h('div', { class: 'ebk-kstatus', role: 'status' });
+  const picker = devices.length > 1 ? h('div', { class: 'ebk-kdevices' }, devices.map((d) => {
+    const box = h('input', { type: 'checkbox', checked: picked.has(d.email), onchange: () => { if (box.checked) picked.add(d.email); else picked.delete(d.email); send.disabled = !canEmail || !picked.size; } });
+    return h('label', { class: 'ebk-kdevice' }, box, h('span', {}, h('b', {}, d.name), ' ', h('small', { class: 'muted' }, d.email)));
+  })) : null;
   const steps = h('div', { class: 'ebk-ksteps', hidden: true },
     h('b', {}, FIRE ? 'On your Kindle Fire:' : 'On a Kindle Fire or Android tablet:'),
     h('ol', {},
@@ -84,10 +98,13 @@ export function kindleDialog(app, b) {
     download.disabled = false;
   } }, '⤓ Download for the Kindle app');
   const send = h('button', { class: 'btn btn-primary', disabled: !canEmail, onclick: async () => {
+    if (!picked.size) return;
     send.disabled = true;
-    status.textContent = emailAsIs ? `Sending to ${lib.sendToKindle}…` : `Making an ${COMIC.has(b.format) ? 'PDF' : 'EPUB'} copy and sending it to ${lib.sendToKindle}…`;
+    status.textContent = emailAsIs ? `Sending to ${names()}…` : `Making an ${COMIC.has(b.format) ? 'PDF' : 'EPUB'} copy and sending it to ${names()}…`;
     try {
-      const r = await call(sendPath, { method: 'POST' });
+      const to = new URLSearchParams(chosen().map((d) => ['to', d.email])).toString();
+      const r = await call(`${sendPath}${sendPath.includes('?') ? '&' : '?'}${to}`, { method: 'POST' });
+      rememberPicked([...picked]);
       status.textContent = '';
       toast(r.demo ? 'Demo: not really sent' : `Sent to ${r.to}`, { type: 'success', timeout: 9000, body: r.demo ? 'In the demo nothing is emailed.' : 'It appears in your Kindle library on every device with the Kindle app in a few minutes. If it doesn’t, check that the sending address is on your Approved Personal Document E-mail List at Amazon.' });
       d.close();
@@ -101,9 +118,10 @@ export function kindleDialog(app, b) {
       h('div', { class: 'btn-row' }, download)),
     h('section', { class: 'ebk-kopt' },
       h('h4', {}, '✉ Send to Kindle by email'),
-      h('p', { class: 'muted small' }, lib.sendToKindle ? `Emails it to ${lib.sendToKindle}. Amazon adds it to your Kindle library on every device with the Kindle app, and keeps your place in step.${emailAsIs ? '' : ` (Sent as ${COMIC.has(b.format) ? 'a PDF' : 'an EPUB'}, made by Calibre.)`}` : 'Emails the book to your Send-to-Kindle address, so it appears in your Kindle library on every device. Set it up first.'),
-      lib.sendToKindle && !canEmail ? h('p', { class: 'ebk-kwarn small' }, `A ${b.format.toUpperCase()} book needs Calibre on the MediaDesk server before it can be emailed.`) : null,
-      h('div', { class: 'btn-row' }, lib.sendToKindle ? send : h('button', { class: 'btn', onclick: () => { d.close(); openApp('settings', { tab: 'ebooks' }); } }, 'Set up Send to Kindle'))),
+      h('p', { class: 'muted small' }, devices.length > 1 ? `Emails it to the Kindles you tick. Amazon adds it to the Kindle library of each one’s Amazon account, on every device with the Kindle app.${emailAsIs ? '' : ` (Sent as ${COMIC.has(b.format) ? 'a PDF' : 'an EPUB'}, made by Calibre.)`}` : devices.length ? `Emails it to ${devices[0].email}. Amazon adds it to your Kindle library on every device with the Kindle app, and keeps your place in step.${emailAsIs ? '' : ` (Sent as ${COMIC.has(b.format) ? 'a PDF' : 'an EPUB'}, made by Calibre.)`}` : 'Emails the book to your Send-to-Kindle address, so it appears in your Kindle library on every device. Set it up first.'),
+      picker,
+      devices.length && !canEmail ? h('p', { class: 'ebk-kwarn small' }, `A ${b.format.toUpperCase()} book needs Calibre on the MediaDesk server before it can be emailed.`) : null,
+      h('div', { class: 'btn-row' }, devices.length ? send : h('button', { class: 'btn', onclick: () => { d.close(); openApp('settings', { tab: 'ebooks' }); } }, 'Set up Send to Kindle'))),
     status, steps));
   return d;
 }

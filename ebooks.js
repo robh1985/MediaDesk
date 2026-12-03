@@ -433,19 +433,36 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
   const KINDLE_APP = new Set(['mobi', 'azw3', 'pdf', 'txt']);
   const SEND_TO_KINDLE = new Set(['epub', 'pdf', 'docx', 'rtf', 'txt']);
   // Send to Kindle: the book (converted if Amazon won't take it as it is) emailed to the Kindle address.
-  async function emailBook(book, abs) {
+  // to: the addresses asked for (each must be one of the person's own); none means their only one.
+  function recipients(k, to = []) {
+    const list = k.emails?.length ? k.emails : k.email ? [{ name: 'Kindle', email: k.email }] : [];
+    if (!list.length || !k.smtp?.host) throw new BookError(400, 'Set up Send to Kindle in Settings → eBook Reader first');
+    if (!to.length) {
+      if (list.length > 1) throw new BookError(400, 'Choose which Kindle to send it to');
+      return [list[0].email];
+    }
+    const out = [];
+    for (const t of to) {
+      const d = list.find((x) => x.email.toLowerCase() === String(t).trim().toLowerCase());
+      if (!d) throw new BookError(400, `${t} isn’t one of your Send-to-Kindle addresses`);
+      if (!out.includes(d.email)) out.push(d.email);
+    }
+    return out;
+  }
+  const devicesOf = (k) => (k.smtp?.host ? (k.emails?.length ? k.emails : k.email ? [{ name: 'Kindle', email: k.email }] : []) : []);
+  async function emailBook(book, abs, wanted = []) {
     const k = getKindle();
-    if (!k.email || !k.smtp?.host) throw new BookError(400, 'Set up Send to Kindle in Settings → eBook Reader first');
+    const to = recipients(k, wanted);
     const copy = await kindleCopy(book, abs, 'email');
     const size = (await fsp.stat(copy.file)).size;
     if (size > MAX_KINDLE_EMAIL) throw new BookError(413, `This book is too big to email (${Math.round(size / 1048576)} MB; Send to Kindle takes up to 50 MB). Download it for the Kindle app instead.`);
-    if (mock) { await new Promise((r) => setTimeout(r, 400)); return { sent: true, to: k.email, name: copy.name, demo: true }; }
+    if (mock) { await new Promise((r) => setTimeout(r, 400)); return { sent: true, to: to.join(', '), name: copy.name, demo: true }; }
     await sendMail(k.smtp, {
-      from: k.smtp.from || k.smtp.user, to: k.email, subject: book.title || copy.name,
+      from: k.smtp.from || k.smtp.user, to, subject: book.title || copy.name,
       text: `${book.title || copy.name}${book.author ? ` by ${book.author}` : ''}, sent from MediaDesk.`,
       attachments: [{ filename: copy.name, type: copy.type, content: await fsp.readFile(copy.file) }],
     }, { timeout: SMTP_TIMEOUT }).catch((err) => { throw new BookError(422, err.message); });
-    return { sent: true, to: k.email, name: copy.name };
+    return { sent: true, to: to.join(', '), name: copy.name };
   }
   // A book in a shared folder, described like a library book (title and DRM from inside it).
   async function sharedBook(root, rel) {
@@ -560,7 +577,7 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
       if (p === '/library' && req.method === 'GET') {
         const lib = await library(url.searchParams.get('refresh') === '1');
         const k = getKindle();
-        return sendJson(res, 200, { ...lib, mock, reading: readingOf(load()), mine: mineOf(load()), sendToKindle: k.email && k.smtp?.host ? k.email : null });
+        return sendJson(res, 200, { ...lib, mock, reading: readingOf(load()), mine: mineOf(load()), sendToKindle: k.email && k.smtp?.host ? k.email : null, kindleDevices: devicesOf(k) });
       }
       let m = /^\/file\/([0-9a-f]{16})$/.exec(p);
       if (m && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -580,10 +597,10 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
       // Send to Kindle: the book emailed to the reader's Kindle address.
       m = /^\/file\/([0-9a-f]{16})\/send-to-kindle$/.exec(p);
       if (m && req.method === 'POST') {
-        const k = getKindle();
-        if (!k.email || !k.smtp?.host) throw new BookError(400, 'Set up Send to Kindle in Settings → eBook Reader first');
+        const to = url.searchParams.getAll('to');
+        recipients(getKindle(), to);
         const { book, abs } = await bookFile(m[1]);
-        return sendJson(res, 200, await emailBook(book, abs));
+        return sendJson(res, 200, await emailBook(book, abs, to));
       }
       // The same for a book in a shared folder (Files).
       if ((p === '/shared/kindle' || p === '/shared/send-to-kindle') && (req.method === 'POST' || req.method === 'GET' || req.method === 'HEAD')) {
@@ -594,13 +611,13 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
           return await sendRange(req, res, copy.file, copy.type, copy.name);
         }
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'Send with POST' });
-        return sendJson(res, 200, await emailBook(book, abs));
+        return sendJson(res, 200, await emailBook(book, abs, url.searchParams.getAll('to')));
       }
       // What Send to Kindle can do here (for Files).
       if (p === '/kindle/status' && req.method === 'GET') {
         if (!calibre) await detectCalibre();
         const k = getKindle();
-        return sendJson(res, 200, { tools: tools(), sendToKindle: k.email && k.smtp?.host ? k.email : null, mock });
+        return sendJson(res, 200, { tools: tools(), sendToKindle: k.email && k.smtp?.host ? k.email : null, kindleDevices: devicesOf(k), mock });
       }
       // A test email (to the From address, so nothing lands in the Kindle library).
       if (p === '/kindle/test' && req.method === 'POST') {

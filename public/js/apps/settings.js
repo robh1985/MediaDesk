@@ -670,18 +670,44 @@ function renderConsole(container) {
   };
 }
 
-// Not an admin: just your own Send to Kindle address (an admin sets up the email server).
+// Your Send-to-Kindle addresses: a name and an address for each Kindle (or Amazon account).
+function kindleAddressList(k = {}) {
+  const rows = h('div', { class: 'kindle-list', style: { display: 'flex', flexDirection: 'column', gap: '8px', margin: '4px 0 8px' } });
+  const row = (d = { name: '', email: '' }) => {
+    const name = h('input', { class: 'input', value: d.name || '', placeholder: 'Name (e.g. Rob’s Kindle Fire)', maxlength: 60, 'aria-label': 'Kindle name' });
+    const email = h('input', { class: 'input', type: 'email', value: d.email || '', placeholder: 'yourname_123@kindle.com', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Send-to-Kindle email' });
+    const el = h('div', { class: 'kindle-row', style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+      h('div', { style: { flex: '1 1 160px' } }, name), h('div', { style: { flex: '2 1 220px' } }, email),
+      h('button', { class: 'btn btn-icon btn-sm', type: 'button', title: 'Remove this Kindle', 'aria-label': 'Remove this Kindle', html: icon.trash, onclick: () => { el.remove(); if (!rows.children.length) rows.append(row()); } }));
+    el.values = () => ({ name: name.value.trim(), email: email.value.trim() });
+    return el;
+  };
+  const set = (cfg = {}) => {
+    const list = cfg.emails?.length ? cfg.emails : cfg.email ? [{ name: 'Kindle', email: cfg.email }] : [];
+    clear(rows);
+    rows.append(...(list.length ? list.map(row) : [row()]));
+  };
+  set(k);
+  const add = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { const r = row(); rows.append(r); r.querySelector('input').focus(); } }, h('span', { html: icon.plus }), 'Add another Kindle');
+  return {
+    el: h('div', { class: 'field' }, h('span', {}, 'Your Send-to-Kindle emails'), rows, h('div', {}, add)),
+    values: () => [...rows.children].map((r) => r.values()).filter((d) => d.email),
+    set,
+  };
+}
+
+// Not an admin: just your own Send to Kindle addresses (an admin sets up the email server).
 function renderMyKindle(container) {
   const k = state.config.ebooks?.kindle || {};
-  const email = h('input', { class: 'input', type: 'email', value: k.email || '', placeholder: 'yourname_123@kindle.com', spellcheck: 'false' });
+  const list = kindleAddressList(k);
   container.append(h('div', { class: 'pane-header' }, h('span', { class: 'settings-app-icon', html: appIcon.ebooks }), h('h2', {}, 'eBook Reader')),
     section('Send to Kindle',
       h('p', { class: 'muted small' }, 'Send books to your Kindle library (every device with the Kindle app). Your Send-to-Kindle address is at amazon.com → Manage Your Content and Devices → Preferences → Personal Document Settings.'),
       k.smtp?.ready ? null : h('div', { class: 'notice' }, 'An admin still has to set up the email server MediaDesk sends through (Settings → eBook Reader).'),
-      h('label', { class: 'field' }, h('span', {}, 'Your Send-to-Kindle email'), email),
+      list.el,
       h('p', { class: 'muted small' }, 'On the same Amazon page, add the address MediaDesk sends from to the Approved Personal Document E-mail List (ask your admin which one).'),
       h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-primary', onclick: async () => {
-        try { state.config = await portal.saveConfig({ kindle: { email: email.value.trim() } }); toast('Saved', { type: 'success', timeout: 1500 }); } catch (err) { toastError(err, 'Not saved'); }
+        try { state.config = await portal.saveConfig({ kindle: { emails: list.values() } }); list.set(state.config.ebooks?.kindle); toast('Saved', { type: 'success', timeout: 1500 }); } catch (err) { toastError(err, 'Not saved'); }
       } }, 'Save'))));
 }
 
@@ -690,7 +716,7 @@ function kindleSection(cfg) {
   const k = cfg.ebooks?.kindle || { email: '', smtp: {} };
   const m = k.smtp || {};
   const inp = (value, attrs = {}) => h('input', { class: 'input', value: value ?? '', spellcheck: 'false', autocomplete: 'off', ...attrs });
-  const email = inp(k.email, { type: 'email', placeholder: 'yourname_123@kindle.com' });
+  const list = kindleAddressList(k);
   const host = inp(m.host, { placeholder: 'smtp.gmail.com' });
   const port = inp(m.port || 587, { type: 'number', min: 1, max: 65535, style: { maxWidth: '110px' } });
   const security = h('select', { class: 'input' }, [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'SSL/TLS (usually port 465)'], ['none', 'None (not recommended)']].map(([v, l]) => h('option', { value: v, selected: (m.security || 'starttls') === v }, l)));
@@ -700,10 +726,10 @@ function kindleSection(cfg) {
   const from = inp(m.from, { type: 'email', placeholder: 'you@gmail.com (the address Amazon must approve)' });
   const status = h('div', { class: 'small muted' });
   const field = (label, control, hint) => h('label', { class: 'field' }, h('span', {}, label), control, hint ? h('small', { class: 'muted' }, hint) : null);
-  const values = () => ({ email: email.value.trim(), smtp: { host: host.value.trim(), port: Number(port.value) || 587, security: security.value, user: user.value.trim(), from: from.value.trim(), ...(pass.value ? { pass: pass.value } : {}) } });
+  const values = () => ({ emails: list.values(), smtp: { host: host.value.trim(), port: Number(port.value) || 587, security: security.value, user: user.value.trim(), from: from.value.trim(), ...(pass.value ? { pass: pass.value } : {}) } });
   const save = h('button', { class: 'btn btn-primary', onclick: async () => {
     save.disabled = true;
-    try { state.config = await portal.saveConfig({ kindle: values() }); pass.value = ''; pass.placeholder = state.config.ebooks?.kindle?.smtp?.hasPassword ? 'Saved (leave blank to keep it)' : 'Password or app password'; toast('Send to Kindle saved', { type: 'success', icon: appIcon.ebooks }); } catch (err) { toastError(err, 'Could not save'); }
+    try { state.config = await portal.saveConfig({ kindle: values() }); list.set(state.config.ebooks?.kindle); pass.value = ''; pass.placeholder = state.config.ebooks?.kindle?.smtp?.hasPassword ? 'Saved (leave blank to keep it)' : 'Password or app password'; toast('Send to Kindle saved', { type: 'success', icon: appIcon.ebooks }); } catch (err) { toastError(err, 'Could not save'); }
     save.disabled = false;
   } }, h('span', { html: icon.check }), 'Save');
   const test = h('button', { class: 'btn', onclick: async () => {
@@ -719,7 +745,8 @@ function kindleSection(cfg) {
   } }, 'Send a test email');
   return section('Send to Kindle',
     h('p', { class: 'muted small' }, 'Send books from the library to your Kindle library: Amazon adds them to every device with the Kindle app (Kindle Fire, phone, Kindle e-reader) and keeps your place in step. MediaDesk emails each book through your own email account, so fill in its email server below.'),
-    field('Your Send-to-Kindle email', email, 'Find it at amazon.com → Manage Your Content and Devices → Preferences → Personal Document Settings (it ends in @kindle.com).'),
+    list.el,
+    h('p', { class: 'muted small' }, 'Find each address at amazon.com → Manage Your Content and Devices → Preferences → Personal Document Settings (it ends in @kindle.com). These addresses are yours; everyone else adds their own in their Settings.'),
     h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } }, h('div', { style: { flex: '1 1 220px' } }, field('Email server (SMTP)', host)), h('div', {}, field('Port', port)), h('div', { style: { flex: '1 1 200px' } }, field('Encryption', security))),
     h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } }, h('div', { style: { flex: '1 1 200px' } }, field('User name', user)), h('div', { style: { flex: '1 1 200px' } }, field('Password', pass))),
     field('Send from', from, 'Add this address to the Approved Personal Document E-mail List on the same Amazon page, or Amazon ignores the books.'),

@@ -213,7 +213,7 @@ function publicConfig(u = reqUser()) {
     media: { ...media.status(), ffmpegPath: config.ffmpegPath || '', libreOfficePath: config.libreOfficePath || '' },
     archive: { ...archive.status(), sevenZipPath: config.sevenZipPath || '' },
     games: { folder: MOCK ? '(demo games)' : config.gamesFolder || '' },
-    ebooks: { folder: MOCK ? '(demo books)' : config.ebooksFolder || '', mineList: true, kindle: u.role === 'admin' ? { ...kindlePublic(), email: kindleFor(u).email } : { email: kindleFor(u).email, smtp: { ready: Boolean(config.kindle?.smtp?.host) } }, personal: personalOn(u) },
+    ebooks: { folder: MOCK ? '(demo books)' : config.ebooksFolder || '', mineList: true, kindle: u.role === 'admin' ? { ...kindlePublic(), email: kindleFor(u).email, emails: kindleFor(u).emails } : { email: kindleFor(u).email, emails: kindleFor(u).emails, smtp: { ready: Boolean(config.kindle?.smtp?.host) } }, personal: personalOn(u) },
   };
 }
 
@@ -223,16 +223,39 @@ function kindlePublic() {
   const m = k.smtp || {};
   return { email: k.email || '', smtp: { host: m.host || '', port: m.port || 587, security: m.security || 'starttls', user: m.user || '', from: m.from || '', hasPassword: Boolean(m.pass) } };
 }
+// Send-to-Kindle addresses: a list of { name, email }, one for each Kindle (or each person's
+// Amazon account). Older settings had a single address.
+const KINDLE_MAX = 20;
+function kindleList(list, single) {
+  if (Array.isArray(list)) return list.filter((d) => d && d.email).map((d) => ({ name: String(d.name || ''), email: String(d.email) }));
+  return single ? [{ name: 'Kindle', email: String(single) }] : [];
+}
+// The list a settings change asks for (body.emails, or the old body.email), checked; otherwise prev.
+function kindleAddresses(body = {}, prev = []) {
+  let list;
+  if (Array.isArray(body.emails)) list = body.emails;
+  else if (typeof body.email === 'string') list = body.email.trim() ? [{ name: prev[0]?.name || 'Kindle', email: body.email }] : [];
+  else return prev;
+  const out = [];
+  for (const d of list.slice(0, KINDLE_MAX)) {
+    const email = String(d?.email || '').trim().slice(0, 200);
+    if (!email) continue;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Object.assign(new Error(`That Kindle email address doesn’t look right: ${email}`), { status: 400 });
+    if (out.some((o) => o.email.toLowerCase() === email.toLowerCase())) continue;
+    out.push({ name: String(d?.name || '').trim().slice(0, 60) || `Kindle ${out.length + 1}`, email });
+  }
+  return out;
+}
 // New Send to Kindle settings: a blank password keeps the one saved.
 function mergeKindle(prev = {}, body = {}) {
-  const email = String(body.email ?? prev.email ?? '').trim().slice(0, 200);
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Object.assign(new Error('That Kindle email address doesn’t look right'), { status: 400 });
+  const emails = kindleAddresses(body, kindleList(prev.emails, prev.email));
+  const email = emails[0]?.email || '';
   const b = body.smtp || {};
   const p = prev.smtp || {};
   const pick = (k, max = 200) => String(b[k] ?? p[k] ?? '').trim().slice(0, max);
   const smtp = { host: pick('host'), port: Math.min(65535, Math.max(1, Number(b.port ?? p.port) || 587)), security: ['tls', 'starttls', 'none'].includes(b.security) ? b.security : p.security || 'starttls', user: pick('user'), from: pick('from'), pass: b.clearPassword ? '' : typeof b.pass === 'string' && b.pass ? b.pass.slice(0, 500) : p.pass || '' };
   if (smtp.from && !/@/.test(smtp.from)) throw Object.assign(new Error('The From address doesn’t look right'), { status: 400 });
-  return { email, smtp };
+  return { email, emails, smtp };
 }
 
 // The file manager can change anything inside its folders, so it also requires a portal password.
@@ -562,11 +585,12 @@ async function updateConfig(req, res) {
   // An admin's own Kindle address goes on their account, like everyone else's (it used to go into
   // config.json, where only the first admin's counted, so other admins saw it vanish).
   const me = reqUser();
-  const rec = typeof body.kindle?.email === 'string' && personalOn(me) ? users.byId(me.id) : null;
+  const rec = body.kindle && (Array.isArray(body.kindle.emails) || typeof body.kindle.email === 'string') && personalOn(me) ? users.byId(me.id) : null;
   if (rec) {
-    rec.kindleEmail = next.kindle.email;
-    if (me.id === users.ownerId()) next.kindle.email = rec.kindleEmail; // keeps the fallback in step
-    else next.kindle.email = config.kindle?.email || '';
+    setOwnKindle(rec, body.kindle);
+    // The shared addresses in config.json are the first admin's fallback: kept in step for them,
+    // left alone for anyone else.
+    if (me.id !== users.ownerId()) { next.kindle.emails = kindleList(config.kindle?.emails, config.kindle?.email); next.kindle.email = next.kindle.emails[0]?.email || ''; }
     await users.save();
   }
   saveConfig(next);
@@ -787,8 +811,14 @@ function filesConfigFor(u) {
 function kindleFor(u) {
   const k = config.kindle || {};
   const rec = personalOn(u) ? users.byId(u.id) : null;
-  const own = rec && typeof rec.kindleEmail === 'string' ? rec.kindleEmail : !personalOn(u) || u.id === users.ownerId() ? u.kindleEmail || k.email || '' : '';
-  return { email: own, smtp: k.smtp };
+  const shared = !personalOn(u) || u.id === users.ownerId() ? kindleList(k.emails, u.kindleEmail || k.email) : [];
+  const emails = rec && (Array.isArray(rec.kindleEmails) || typeof rec.kindleEmail === 'string') ? kindleList(rec.kindleEmails, rec.kindleEmail) : shared;
+  return { email: emails[0]?.email || '', emails, smtp: k.smtp };
+}
+// Keeps a person's Kindle addresses on their account (body: { emails } or the older { email }).
+function setOwnKindle(rec, body) {
+  rec.kindleEmails = kindleAddresses(body, kindleList(rec.kindleEmails, rec.kindleEmail));
+  rec.kindleEmail = rec.kindleEmails[0]?.email || ''; // for older versions, after a rollback
 }
 const games = createGames({
   dataDir: MOCK ? path.join(require('node:os').tmpdir(), 'mediadesk-demo-data') : path.dirname(CONFIG_PATH),
@@ -1028,10 +1058,8 @@ async function handle(req, res) {
     const u = users.byId(me.id);
     if (u) {
       if (body.appSettings) u.appSettings = appSettings.merge(u.appSettings || {}, body.appSettings);
-      if (body.kindle && typeof body.kindle.email === 'string') {
-        const email = body.kindle.email.trim().slice(0, 200);
-        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'That Kindle email address doesn’t look right' });
-        u.kindleEmail = email;
+      if (body.kindle && typeof body.kindle === 'object') {
+        try { setOwnKindle(u, body.kindle); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
       }
       await users.save();
     }

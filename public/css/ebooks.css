@@ -267,6 +267,9 @@
 .ebk-kopt { padding: 12px 14px; border-radius: 12px; background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
 .ebk-kopt h4 { margin: 0; font-size: 14.5px; }
 .ebk-kopt .btn-row { margin: 4px 0 0; }
+.ebk-kdevices { display: flex; flex-direction: column; gap: 4px; }
+.ebk-kdevice { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; overflow-wrap: anywhere; }
+.ebk-kdevice input { flex: none; width: 18px; height: 18px; }
 .ebk-kwarn { color: var(--warn); }
 .ebk-kstatus { font-size: 13px; color: var(--text-muted); }
 .ebk-kstatus:empty { display: none; }
