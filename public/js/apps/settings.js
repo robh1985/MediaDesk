@@ -712,7 +712,7 @@ function kindleSection(cfg) {
     try {
       state.config = await portal.saveConfig({ kindle: values() });
       pass.value = '';
-      const r = await fetch('/portal/ebooks/kindle/test', { method: 'POST', credentials: 'same-origin', headers: { 'X-MediaDesk': '1' } }).then(async (x) => { const d = await x.json(); if (!x.ok) throw new Error(d.error || `HTTP ${x.status}`); return d; });
+      const r = await portal.kindleTest();
       status.textContent = r.demo ? 'Demo: nothing is really sent.' : `A test email was sent to ${r.to}. If it arrives, Send to Kindle is ready.`;
     } catch (err) { status.textContent = `The test email couldn’t be sent: ${err.message}`; }
     test.disabled = false;

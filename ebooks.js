@@ -34,6 +34,11 @@ const COMIC_ARCHIVES = new Set(['cbr', 'cb7', 'cbt']);
 const CALIBRE_FORMATS = new Set(['azw3', 'rtf', 'docx', 'odt', 'lit']);
 const MAX_UPLOAD = 2 * 1024 * 1024 * 1024;
 const MAX_KINDLE_EMAIL = 49 * 1024 * 1024; // Send to Kindle takes attachments up to 50 MB
+// An email server that stops answering gives up after 20 s, well before proxies give up on the
+// request (nginx after 60 s, Cloudflare after 100 s) and send their own HTML error page instead.
+// Email failures are answered with 422, never 502: Cloudflare and other proxies replace a 502 from
+// MediaDesk with their own "Bad gateway" page, so the real reason never reached the browser.
+const SMTP_TIMEOUT = 20e3;
 const formatOfName = (name) => FORMATS[String(name).split('.').pop().toLowerCase()] || null;
 // How the browser reads a format: as it is, or after the server converts it (as).
 function viewOf(format, tools) {
@@ -439,7 +444,7 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
       from: k.smtp.from || k.smtp.user, to: k.email, subject: book.title || copy.name,
       text: `${book.title || copy.name}${book.author ? ` by ${book.author}` : ''}, sent from MediaDesk.`,
       attachments: [{ filename: copy.name, type: copy.type, content: await fsp.readFile(copy.file) }],
-    }).catch((err) => { throw new BookError(502, err.message); });
+    }, { timeout: SMTP_TIMEOUT }).catch((err) => { throw new BookError(422, err.message); });
     return { sent: true, to: k.email, name: copy.name };
   }
   // A book in a shared folder, described like a library book (title and DRM from inside it).
@@ -603,8 +608,8 @@ function createEbooks({ dataDir, getFolder, mock = false, sample = null, getSeve
         if (!k.smtp?.host) throw new BookError(400, 'Fill in the email server first');
         const to = k.smtp.from || k.smtp.user;
         if (mock) return sendJson(res, 200, { sent: true, to, demo: true });
-        await sendMail(k.smtp, { from: to, to, subject: 'MediaDesk test email', text: 'MediaDesk can send email through this server, so Send to Kindle will work once this address is on your Approved Personal Document E-mail List at Amazon.' })
-          .catch((err) => { throw new BookError(502, err.message); });
+        await sendMail(k.smtp, { from: to, to, subject: 'MediaDesk test email', text: 'MediaDesk can send email through this server, so Send to Kindle will work once this address is on your Approved Personal Document E-mail List at Amazon.' }, { timeout: SMTP_TIMEOUT })
+          .catch((err) => { throw new BookError(422, err.message); });
         return sendJson(res, 200, { sent: true, to });
       }
       // A book in a shared folder (Files), converted if it needs to be.

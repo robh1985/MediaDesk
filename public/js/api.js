@@ -17,6 +17,9 @@ async function request(url, { method = 'GET', body, headers = {} } = {}) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  // A web page instead of an answer: a proxy in front of MediaDesk (Cloudflare, nginx…) or an
+  // older server sent its own error page, so say that rather than show the page's HTML.
+  if (typeof data === 'string' && /^\s*</.test(data) && /html/i.test(res.headers.get('content-type') || '')) throw new ApiError(pageError(res), res.status);
   // The server rejects requests from a page running code from before an update.
   if (data && data.code === 'stale-page') window.dispatchEvent(new Event('mediadesk:stale'));
   if (!res.ok) {
@@ -24,6 +27,13 @@ async function request(url, { method = 'GET', body, headers = {} } = {}) {
     throw new ApiError(msg, res.status);
   }
   return data;
+}
+
+// The message for an HTML page that came back instead of MediaDesk's own answer.
+export function pageError(res) {
+  const via = res.headers.get('cf-ray') || /cloudflare/i.test(res.headers.get('server') || '') ? 'Cloudflare' : 'the server or a proxy in front of MediaDesk';
+  if (res.status === 524 || res.status === 504) return `MediaDesk took too long to answer, so ${via} gave up (HTTP ${res.status}). Try again.`;
+  return `MediaDesk didn’t answer this itself: ${via} sent an error page instead (HTTP ${res.status}). Reload the page (Ctrl+F5); if it keeps happening, restart MediaDesk.`;
 }
 
 async function isLoggedOut() {
@@ -71,6 +81,8 @@ export const portal = {
   plexPin: () => request('/portal/plex/pin', { method: 'POST', body: {} }),
   plexPinStatus: (id) => request(`/portal/plex/pin/${encodeURIComponent(id)}`),
   plexUse: (choice) => request('/portal/plex/use', { method: 'POST', body: choice }),
+  // Send to Kindle: a test email through the saved email server.
+  kindleTest: () => request('/portal/ebooks/kindle/test', { method: 'POST' }),
 };
 
 // Shared state filled at boot.

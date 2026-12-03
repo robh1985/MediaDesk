@@ -6,6 +6,7 @@ import { h, clear, toast, toastError, formatBytes } from '../../ui.js';
 import { openApp } from '../../wm.js';
 import { formatOf } from './sources.js';
 import { baseOf, uploadUrl, loadLibrary, destinations } from './library.js';
+import { pageError } from '../../api.js';
 
 const FIRE = /\bSilk\b|\bKF[A-Z]{2,5}\b|Kindle/i.test(navigator.userAgent);
 const ANDROID = /Android/i.test(navigator.userAgent);
@@ -15,7 +16,9 @@ const COMIC = new Set(['cbz', 'cbr', 'cb7', 'cbt']);
 
 async function call(path, opts = {}) {
   const res = await fetch(`/portal/ebooks/${path}`, { credentials: 'same-origin', ...opts, headers: { 'X-MediaDesk': '1', ...(opts.headers || {}) } });
-  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
+  const type = res.headers.get('content-type') || '';
+  const data = type.includes('json') ? await res.json() : null;
+  if (!data && type.includes('html')) throw new Error(pageError(res));
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
 }
