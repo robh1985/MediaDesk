@@ -559,6 +559,16 @@ async function updateConfig(req, res) {
     if (body.sevenZipPath.trim()) next.sevenZipPath = body.sevenZipPath.trim(); else delete next.sevenZipPath;
     sevenChanged = true;
   }
+  // An admin's own Kindle address goes on their account, like everyone else's (it used to go into
+  // config.json, where only the first admin's counted, so other admins saw it vanish).
+  const me = reqUser();
+  const rec = typeof body.kindle?.email === 'string' && personalOn(me) ? users.byId(me.id) : null;
+  if (rec) {
+    rec.kindleEmail = next.kindle.email;
+    if (me.id === users.ownerId()) next.kindle.email = rec.kindleEmail; // keeps the fallback in step
+    else next.kindle.email = config.kindle?.email || '';
+    await users.save();
+  }
   saveConfig(next);
   if (toolsChanged || body.recheckTools) await media.detect(config);
   if (sevenChanged || body.recheckTools) await archive.detect();
@@ -772,9 +782,12 @@ function filesConfigFor(u) {
   return { ...config, fileRoots: [...shared, mine], fileRootInfo: { ...(config.fileRootInfo || {}), [mine]: { alias: 'My files', tags: [] } } };
 }
 // Send to Kindle: everyone's own Kindle address, through the email server an admin set up.
+// The address is kept on the person's own account; the shared one in config.json is from before
+// accounts (or MediaDesk without accounts) and only counts for the first admin until they save one.
 function kindleFor(u) {
   const k = config.kindle || {};
-  const own = personalOn(u) && u.id !== users.ownerId() ? users.byId(u.id)?.kindleEmail || '' : u.kindleEmail || k.email || '';
+  const rec = personalOn(u) ? users.byId(u.id) : null;
+  const own = rec && typeof rec.kindleEmail === 'string' ? rec.kindleEmail : !personalOn(u) || u.id === users.ownerId() ? u.kindleEmail || k.email || '' : '';
   return { email: own, smtp: k.smtp };
 }
 const games = createGames({
