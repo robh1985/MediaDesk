@@ -1,5 +1,5 @@
 // Book Manager → Page editor: a comic's pages as thumbnails, to reorder (drag, or Earlier/Later), delete,
-// rotate, split two-page spreads, choose the cover, and cut into volumes. Several comics opened together
+// rotate, split two-page spreads, insert blank pages, choose the cover, and cut into volumes. Several comics opened together
 // are merged (chapters into a volume). The server unpacks the pages into a work folder; rotated and split
 // pages are drawn here, in the browser, and sent back; then the server packs one CBZ per volume.
 
@@ -21,7 +21,7 @@ export function pagesView(app) {
   const imgs = new Map();   // src -> Promise<HTMLImageElement>
   const el = h('div', { class: 'bm-view bm-pages-view' });
   const body = h('div', {});
-  el.append(h('div', { class: 'bm-head' }, h('h2', {}, 'Page editor'), h('p', { class: 'muted small' }, 'Reorder, delete, rotate and split a comic’s pages, choose its cover, merge chapters into a volume or split a volume up. Open several comics to merge them.')), body);
+  el.append(h('div', { class: 'bm-head' }, h('h2', {}, 'Page editor'), h('p', { class: 'muted small' }, 'Reorder, delete, rotate and split a comic’s pages, insert blank pages, choose its cover, merge chapters into a volume or split a volume up. Open several comics to merge them.')), body);
 
   const pageUrl = (src) => `/portal/bookmanager/work/${work.id}/page?name=${encodeURIComponent(src)}`;
   function image(src) {
@@ -134,6 +134,48 @@ export function pagesView(app) {
     pages = [...chosen, ...pages.filter((p) => !sel.has(p.key))];
     if (pages[0]) pages[0].vol = false;
   });
+  // A white page after each chosen page (or at the end), the size of the page before it. The picture is
+  // made here and sent to the work folder once per size, so it saves and previews like any other page.
+  const blanks = new Map();   // "w×h" -> page name in the work folder
+  async function blankPage(w, hgt) {
+    const key = `${w}x${hgt}`;
+    if (!blanks.has(key)) {
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = hgt;
+      const c = canvas.getContext('2d');
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, w, hgt);
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+      blanks.set(key, uploadFile(blob, `/portal/bookmanager/work/${work.id}/page?ext=png`).then((r) => r.name).catch((err) => { blanks.delete(key); throw err; }));
+    }
+    return blanks.get(key);
+  }
+  async function sizeOf(p) {
+    if (!p) return [1536, 2048];
+    try {
+      const img = await image(p.src);
+      const w = p.half ? Math.floor(img.naturalWidth / 2) : img.naturalWidth;
+      const hgt = img.naturalHeight;
+      return p.rot % 180 ? [hgt, w] : [w, hgt];
+    } catch { return [1536, 2048]; }
+  }
+  async function insertBlank() {
+    const after = sel.size ? pages.filter((p) => sel.has(p.key)) : [pages[pages.length - 1]].filter(Boolean);
+    let made;
+    try {
+      made = await Promise.all((after.length ? after : [null]).map(async (p) => ({ after: p, src: await blankPage(...(await sizeOf(p || pages[0]))) })));
+    } catch (err) { toastError(err, 'Couldn’t add a blank page'); return; }
+    snapshot();
+    const added = new Set();
+    for (const m of made) {
+      const q = { key: ++seq, src: m.src, rot: 0, half: null, vol: false, blank: true };
+      const at = m.after ? pages.indexOf(m.after) + 1 : pages.length;
+      pages.splice(at, 0, q);
+      added.add(q.key);
+    }
+    sel = added;
+    drawGrid();
+  }
   const volume = () => act(() => { const p = selected()[0]; if (p && pages.indexOf(p) > 0) p.vol = !p.vol; });
   const undo = () => { const s = history.pop(); if (!s) return; pages = JSON.parse(s); sel = new Set(); drawGrid(); };
   // Dragged pages land before the page they're dropped on.
@@ -163,6 +205,7 @@ export function pagesView(app) {
       tb('Rotate left', I.rotL, () => rotate(-90)), tb('Rotate right', I.rotR, () => rotate(90)),
       tb('Split spread', I.split, split), tb('Join halves', I.split, unsplit, { class: 'btn btn-sm bm-tb-minor' }),
       tb('Earlier', I.left, () => move(-1)), tb('Later', I.right, () => move(1)),
+      tb('Blank page', I.plus, insertBlank, { title: 'Insert a blank page after each chosen page (or at the end)' }),
       tb('Make cover', I.cover, makeCover), tb('New volume here', I.volume, volume),
       tb('Delete', I.trash, remove, { class: 'btn btn-sm btn-danger' }), tb('Undo', I.undo, undo),
       h('label', { class: 'check small' }, mangaBox, 'Manga'));
@@ -183,6 +226,7 @@ export function pagesView(app) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); sel = new Set(pages.map((p) => p.key)); drawGrid(); }
       if (e.key === '[') rotate(-90);
       if (e.key === ']') rotate(90);
+      if (e.key === 'b' && !e.ctrlKey && !e.metaKey) insertBlank();
     });
     grid.addEventListener('dragover', (e) => { if (dragging.size) e.preventDefault(); });
     grid.addEventListener('drop', (e) => { if (e.target === grid) { e.preventDefault(); dropOn(null); } });
@@ -208,8 +252,8 @@ export function pagesView(app) {
       else if (p.first && work.books.length > 1) cells.push(h('div', { class: 'bm-vol-mark minor' }, work.books[p.book].label));
       const canvas = h('canvas', { class: 'bm-pg-canvas', dataset: { key: p.key }, width: 120, height: 170 });
       const box = h('input', { type: 'checkbox', class: 'bm-pg-check', checked: sel.has(p.key), title: 'Choose', onclick: (e) => { e.stopPropagation(); if (box.checked) sel.add(p.key); else sel.delete(p.key); anchor = p.key; drawSel(); } });
-      const cell = h('div', { class: `bm-pg ${sel.has(p.key) ? 'sel' : ''}`, draggable: 'true', dataset: { key: p.key }, title: `Page ${i + 1}${p.half ? ` (${p.half === 'L' ? 'left' : 'right'} half)` : ''}${p.rot ? `, turned ${p.rot}°` : ''}` },
-        canvas, box, h('span', { class: 'bm-pg-num' }, String(i + 1)), i === 0 ? h('span', { class: 'bm-pg-tag' }, 'Cover') : null, p.half ? h('span', { class: 'bm-pg-tag half' }, p.half === 'L' ? 'Left' : 'Right') : null);
+      const cell = h('div', { class: `bm-pg ${sel.has(p.key) ? 'sel' : ''}`, draggable: 'true', dataset: { key: p.key }, title: `Page ${i + 1}${p.blank ? ' (blank)' : ''}${p.half ? ` (${p.half === 'L' ? 'left' : 'right'} half)` : ''}${p.rot ? `, turned ${p.rot}°` : ''}` },
+        canvas, box, h('span', { class: 'bm-pg-num' }, String(i + 1)), i === 0 ? h('span', { class: 'bm-pg-tag' }, 'Cover') : null, p.half ? h('span', { class: 'bm-pg-tag half' }, p.half === 'L' ? 'Left' : 'Right') : null, p.blank ? h('span', { class: 'bm-pg-tag half' }, 'Blank') : null);
       cell.onclick = (e) => {
         if (e.shiftKey && anchor != null) {
           const a = pages.findIndex((x) => x.key === anchor);
