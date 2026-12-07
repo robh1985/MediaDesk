@@ -47,7 +47,7 @@ const PROFILES = [
   ['KoF', 'Kobo Forma', 1440, 1920, 'Kobo'], ['KoS', 'Kobo Sage', 1440, 1920, 'Kobo'], ['KoE', 'Kobo Elipsa', 1404, 1872, 'Kobo'],
   ['Rmk1', 'reMarkable 1', 1404, 1872, 'reMarkable'], ['Rmk2', 'reMarkable 2', 1404, 1872, 'reMarkable'], ['RmkPP', 'reMarkable Paper Pro', 1620, 2160, 'reMarkable'],
   ['RmkPPMove', 'reMarkable Paper Pro Move', 954, 1696, 'reMarkable'],
-  ['OTHER', 'Other (tablets, phones, computers)', 0, 0, 'Other'],
+  ['OTHER', 'Other (choose the screen size)', 0, 0, 'Other'],
 ];
 const PROFILE_IDS = new Set(PROFILES.map((p) => p[0]));
 const KINDLE = new Set(PROFILES.filter((p) => p[4] === 'Kindle').map((p) => p[0]));
@@ -87,9 +87,16 @@ function cleanKcc(o = {}) {
   let format = pick(o.format, COMIC_OUT, KINDLE.has(profile) ? 'epub' : 'epub');
   if (format === 'kepub' && !KOBO.has(profile)) format = 'epub';
   if (['epub-split', 'mobi', 'azw3', 'kfx'].includes(format) && !KINDLE.has(profile)) format = 'epub';
+  // KCC's "Other" profile has no screen size of its own: without one, KCC stops with "division by zero".
+  let customWidth = int(o.customWidth, 0, 6000, 0);
+  let customHeight = int(o.customHeight, 0, 8000, 0);
+  if (profile === 'OTHER') {
+    if (!customWidth && !customHeight) { customWidth = 1536; customHeight = 2048; }
+    else if (!customWidth) customWidth = Math.round(customHeight * 0.75);
+    else if (!customHeight) customHeight = Math.round(customWidth / 0.75);
+  }
   return {
-    profile, format,
-    customWidth: int(o.customWidth, 0, 6000, 0), customHeight: int(o.customHeight, 0, 8000, 0),
+    profile, format, customWidth, customHeight,
     manga: Boolean(o.manga), webtoon: Boolean(o.webtoon), hq: Boolean(o.hq), twoPanel: Boolean(o.twoPanel),
     // Spreads: 0 split, 1 rotate, 2 both; and how.
     splitter: int(o.splitter, 0, 2, 0), noRotate: Boolean(o.noRotate), rotateRight: Boolean(o.rotateRight), rotateFirst: Boolean(o.rotateFirst),
@@ -319,6 +326,7 @@ function failureOf(lines, r = {}) {
   const tb = real.map((l) => l.trim()).reverse().find((l) => /^[A-Za-z_][\w.]*(Error|Exception|Warning|Interrupt|Exit)\b:?/.test(l));
   if (tb) {
     const msg = tb.replace(/^(builtins\.)?UserWarning:\s*/, '').replace(/<[^>]+>/g, '');
+    if (/ZeroDivisionError/.test(msg)) return `${msg}. KCC had no screen size or no pages to work with: pick a device (“Other” needs a screen size) and check the book has JPEG, PNG or WebP pages.`;
     return /extract|7z|7-zip/i.test(msg) ? `${msg} KCC opens comics with 7-Zip: check that it's set up in Settings → Files.` : msg;
   }
   const last = real.slice().reverse().find((l) => /error|failed|missing|not supported|exception|denied|cannot|can't/i.test(l));

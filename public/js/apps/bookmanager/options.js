@@ -51,6 +51,8 @@ function kccFields(st) {
   return [
     { group: 'main', key: 'profile', label: 'Device', type: 'select', options: () => groups.map((g) => [g, profiles.filter((p) => p.group === g).map((p) => [p.id, p.w ? `${p.name} (${p.w}×${p.h})` : p.name])]) },
     { group: 'main', key: 'format', label: 'Make', type: 'select', options: (o) => comicFormats(st, o.profile).map(([v, l, ok]) => [v, ok ? l : `${l} (not available)`, !ok]), help: (o) => comicFormats(st, o.profile).find((f) => f[0] === o.format)?.[3] || '' },
+    { group: 'main', key: 'customWidth', label: 'Screen width (pixels)', type: 'number', min: 100, max: 6000, show: (o) => o.profile === 'OTHER', help: () => 'Your tablet, phone or computer screen, held upright.' },
+    { group: 'main', key: 'customHeight', label: 'Screen height (pixels)', type: 'number', min: 100, max: 8000, show: (o) => o.profile === 'OTHER' },
     { group: 'main', key: 'manga', label: 'Manga (read right to left)', type: 'check', help: () => 'Pages turn the other way and spreads are split right half first.' },
     { group: 'main', key: 'webtoon', label: 'Webtoon (one long vertical strip)', type: 'check', help: (o) => (o.webtoon ? 'Long strips are cut into screen-sized pages. Manga, upscaling and HQ are turned off.' : '') },
     { group: 'Spreads (two-page pictures)', key: 'splitter', label: 'Wide pages', type: 'select', options: () => [[0, 'Split into two pages'], [1, 'Rotate to fit the screen'], [2, 'Both: rotated, then split']] },
@@ -83,8 +85,8 @@ function kccFields(st) {
     { group: 'Pictures', key: 'maximizeStrips', label: 'Turn 1×4 strips into 2×2', type: 'check' },
     { group: 'Pictures', key: 'pdfWidth', label: 'Draw vector PDFs to the screen width', type: 'check' },
     { group: 'Pictures', key: 'noProcessing', label: 'Don’t change the pictures at all', type: 'check', help: (o) => (o.noProcessing ? 'Only repacks the pages: every other picture setting is ignored.' : '') },
-    { group: 'Device size', key: 'customWidth', label: 'Screen width (0 uses the device’s)', type: 'number', min: 0, max: 6000 },
-    { group: 'Device size', key: 'customHeight', label: 'Screen height (0 uses the device’s)', type: 'number', min: 0, max: 8000 },
+    { group: 'Device size', key: 'customWidth', label: 'Screen width (0 uses the device’s)', type: 'number', min: 0, max: 6000, show: (o) => o.profile !== 'OTHER' },
+    { group: 'Device size', key: 'customHeight', label: 'Screen height (0 uses the device’s)', type: 'number', min: 0, max: 8000, show: (o) => o.profile !== 'OTHER' },
     { group: 'Book', key: 'title', label: 'Title', type: 'text', placeholder: 'The file’s name' },
     { group: 'Book', key: 'author', label: 'Author', type: 'text', placeholder: 'From Books, if it knows' },
     { group: 'Book', key: 'language', label: 'Language', type: 'text', placeholder: 'en-US' },
@@ -150,9 +152,11 @@ export function optionsForm(kind, st, initial = {}, onChange = () => {}) {
     const formats = comicFormats(st, o.profile);
     if (!formats.some(([v, , ok]) => v === o.format && ok)) o.format = 'epub';
     if (o.webtoon) { o.manga = false; o.upscale = false; o.hq = false; }
+    // "Other" needs a screen size (KCC has none for it).
+    if (o.profile === 'OTHER' && !o.customWidth && !o.customHeight) { o.customWidth = 1536; o.customHeight = 2048; }
   }
   function draw() {
-    const main = fields.filter((f) => f.group === 'main');
+    const main = fields.filter((f) => f.group === 'main' && (!f.show || f.show(o)));
     const groups = [...new Set(fields.filter((f) => f.group !== 'main').map((f) => f.group))];
     clear(el, h('div', { class: 'bm-opts-main' }, main.map(control)),
       groups.map((g) => {
