@@ -107,6 +107,7 @@
 .bm-tool { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
 .bm-tool-ok { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--surface-3); color: var(--text-muted); }
 .bm-tool-ok.yes { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.bm-tool-ok.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
 .bm-tool-ok svg { width: 13px; height: 13px; }
 .bm-settings .bm-field { margin-bottom: 10px; }
 

@@ -295,6 +295,38 @@ async function copyInto(src, dir, name) {
   return final;
 }
 
+// A plain grey page with a dark frame, as a PNG (for KCC's self-test).
+function testPage(w = 600, hgt = 800) {
+  const zlib = require('node:zlib');
+  const raw = Buffer.alloc((w + 1) * hgt, 0xee);
+  for (let y = 0; y < hgt; y++) {
+    raw[y * (w + 1)] = 0;
+    for (let x = 0; x < w; x++) if (x < 30 || x >= w - 30 || y < 30 || y >= hgt - 30 || (y > 380 && y < 420)) raw[y * (w + 1) + 1 + x] = 0x20;
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const v of buf) c = crcTable[(c ^ v) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(hgt, 4); ihdr[8] = 8; ihdr[9] = 0; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// Why a tool failed, from its output: the exception at the end of a Python traceback (KCC reports most
+// problems that way, and its Windows .exe then adds "Failed to execute script … due to unhandled
+// exception"), or else the last line that sounds like an error.
+function failureOf(lines, r = {}) {
+  const real = lines.filter((l) => !l.startsWith('>') && !/^\[PYI-\d+:/i.test(l) && !/Failed to execute script/i.test(l));
+  const tb = real.map((l) => l.trim()).reverse().find((l) => /^[A-Za-z_][\w.]*(Error|Exception|Warning|Interrupt|Exit)\b:?/.test(l));
+  if (tb) {
+    const msg = tb.replace(/^(builtins\.)?UserWarning:\s*/, '').replace(/<[^>]+>/g, '');
+    return /extract|7z|7-zip/i.test(msg) ? `${msg} KCC opens comics with 7-Zip: check that it's set up in Settings → Files.` : msg;
+  }
+  const last = real.slice().reverse().find((l) => /error|failed|missing|not supported|exception|denied|cannot|can't/i.test(l));
+  if (last) return last.replace(/^ERROR:\s*/i, '');
+  const pyi = lines.find((l) => /Failed to execute script/i.test(l));
+  return pyi ? `${pyi.trim()} (see the log for the details)` : r.error || `it stopped with code ${r.code}`;
+}
+
 function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => null, getUser = () => ({ id: 'owner', name: '', admin: true }), resolveShared = null, filesEnabled = () => false, getLibraryFolder = () => '' }) {
   const base = path.join(dataDir, 'bookmanager');
   const jobsDir = path.join(base, 'jobs');
@@ -395,7 +427,26 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
   function toolEnv() {
     const extra = [tools.sevenZip, tools.kindlegen].filter((p) => p && path.isAbsolute(p)).map((p) => path.dirname(p));
     const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';
-    return { ...process.env, [key]: [...extra, process.env[key] || ''].join(path.delimiter), PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', QT_QPA_PLATFORM: 'offscreen' };
+    return { ...process.env, [key]: [...extra, process.env[key] || ''].join(path.delimiter), PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', QT_QPA_PLATFORM: 'offscreen' };
+  }
+
+  // A tiny comic converted by KCC, to see that it really works here (not just that it starts).
+  async function selfTest() {
+    if (mock || !tools.kcc) { tools.kccTest = null; return null; }
+    const dir = path.join(base, 'selftest');
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    await fsp.mkdir(path.join(dir, 'out'), { recursive: true });
+    const page = path.join(dir, '001.png');
+    await fsp.writeFile(page, testPage());
+    await writeStoredZip(path.join(dir, 'test.cbz'), [{ abs: page, name: '001.png' }, { abs: page, name: '002.png' }]);
+    const { cmd, pre } = commandFor(tools.kcc);
+    const lines = [];
+    const r = await runJobTool(cmd, [...pre, '-p', 'KPW5', '-f', 'CBZ', '--nokepub', '-t', 'Test', '-o', path.join(dir, 'out'), path.join(dir, 'test.cbz')], { env: toolEnv(), onLine: (l) => lines.push(l.split(dir + path.sep).join('').split(dir).join('')), timeout: 180e3 }).done;
+    const made = (await walkFiles(path.join(dir, 'out'))).length;
+    tools.kccTest = r.code === 0 && made ? { ok: true, at: Date.now() } : { ok: false, at: Date.now(), error: failureOf(lines, r), log: lines.slice(-40) };
+    if (!tools.kccTest.ok) console.error(`Book Manager: KCC's test conversion failed: ${tools.kccTest.error}`);
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return tools.kccTest;
   }
 
   // --- Sources: books from the library, a shared folder or an upload ---------------------------------
@@ -519,13 +570,29 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
     const tidy = (l) => hide.reduce((t, d) => t.split(d + path.sep).join('').split(d).join(''), l);
     const proc = runJobTool(cmd, args, { env: toolEnv(), onLine: (l) => { log(j, tidy(l)); onLine?.(l); } });
     j._proc = proc;
+    const from = (j.log || []).length;
     const r = await proc.done;
     j._proc = null;
     if (j.status === 'cancelled') throw new BMError(499, 'Cancelled');
-    if (r.code !== 0) {
-      const last = [...(j.log || [])].reverse().find((l) => /error|warning|failed|missing|not supported|traceback|exception/i.test(l) && !l.startsWith('>')) || r.error || `it stopped with code ${r.code}`;
-      throw new BMError(422, `${path.basename(cmd).replace(/\.(exe|py)$/i, '')} failed: ${last.replace(/^ERROR:\s*/i, '')}`);
+    if (r.code !== 0) throw new BMError(422, `${path.basename(cmd).replace(/\.(exe|py)$/i, '')} failed: ${failureOf((j.log || []).slice(from), r)}`);
+  }
+
+  // Each input as book<N>.<ext> in the job's own folder: a hard link where it can be, otherwise a copy.
+  async function stageInputs(j) {
+    const dir = path.join(jobsDir, j.id, 'in');
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    await fsp.mkdir(dir, { recursive: true });
+    const out = [];
+    for (let k = 0; k < j.inputs.length; k++) {
+      const i = j.inputs[k];
+      const stem = `book${k + 1}`;
+      const ext = i.dir ? '' : `.${String(path.extname(i.name || i.abs)).slice(1).toLowerCase().replace(/[^a-z0-9]/g, '') || 'cbz'}`;
+      const abs = path.join(dir, stem + ext);
+      if (i.dir) await fsp.cp(i.abs, abs, { recursive: true });
+      else await fsp.link(i.abs, abs).catch(() => fsp.copyFile(i.abs, abs));
+      out.push({ abs, stem, title: i.label || stemOf(i.name), label: i.label || stemOf(i.name) });
     }
+    return out;
   }
 
   async function runKcc(j, out, stage) {
@@ -538,26 +605,35 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
     await fsp.rm(raw, { recursive: true, force: true }).catch(() => {});
     await fsp.mkdir(raw, { recursive: true });
     const { cmd, pre } = commandFor(tools.kcc);
-    const inputs = j.inputs.map((i) => i.abs);
-    // KCC's author is "KCC" unless one is given: use the library's, when the book has one.
-    const author = o.author || (j.merge || inputs.length === 1 ? j.inputs.find((i) => i.author)?.author || '' : '');
-    const args = [...pre, ...kccArgs({ ...o, author }, raw, { kindlegen: Boolean(tools.kindlegen) }), ...(j.merge && inputs.length > 1 ? ['--filefusion'] : []), ...inputs];
+    // KCC gets each book under a plain name (book1.cbz…) in the job's folder: its Windows .exe can stop with
+    // "unhandled exception" while printing a path it can't write to the console (Japanese titles, say),
+    // and short local paths avoid network-path and length troubles too. Titles keep the real names.
+    const staged = await stageInputs(j);
+    const author = o.author || (j.merge || staged.length === 1 ? j.inputs.find((i) => i.author)?.author || '' : '');
     const steps = [[/Running Fusion/i, 0.04, 'Combining files'], [/Preparing source images/i, 0.08, 'Unpacking pages'], [/Checking images/i, 0.15, 'Checking pages'], [/Processing images/i, 0.25, 'Processing pages'],
       [/Creating (CBZ|EPUB|PDF) file/i, 0.75, 'Packing'], [/Creating MOBI/i, 0.82, 'Making the Kindle book (KindleGen)'], [/Uploading covers|makeBook:/i, 0.9, 'Finishing']];
     stage('Starting KCC', 0.02);
-    let book = 0;
-    const many = inputs.length > 1 && !j.merge;
-    await tool(j, cmd, args, (l) => {
-      if (/^Working on /.test(l)) { book++; if (many) stage(`Book ${book} of ${inputs.length}`, (book - 1) / inputs.length); }
-      for (const [re, p, s] of steps) if (re.test(l)) stage(many ? `${s} (book ${book || 1} of ${inputs.length})` : s, many ? ((book - 1) + p) / inputs.length : p);
-    });
+    const runs = j.merge && staged.length > 1 ? [staged] : staged.map((x) => [x]);
+    const names = new Map(); // KCC's output stem → the name it should have
+    for (let n = 0; n < runs.length; n++) {
+      const group = runs[n];
+      const title = j.merge ? o.title || group[0].title : o.title && runs.length === 1 ? o.title : group[0].title;
+      const args = [...pre, ...kccArgs({ ...o, title, author }, raw, { kindlegen: Boolean(tools.kindlegen) }), ...(group.length > 1 ? ['--filefusion'] : []), ...group.map((x) => x.abs)];
+      names.set(group[0].stem, cleanName(title, 150) || group[0].stem);
+      const many = runs.length > 1;
+      await tool(j, cmd, args, (l) => {
+        for (const [re, p, st] of steps) if (re.test(l)) stage(many ? `${st} (book ${n + 1} of ${runs.length})` : st, many ? (n + p) / runs.length : p);
+      });
+    }
     const made = await walkFiles(raw);
     // MOBI and AZW3 without KindleGen, and KFX: Calibre makes them from KCC's EPUB.
     const via = (o.format === 'kfx') || (['mobi', 'azw3'].includes(o.format) && !tools.kindlegen);
     for (const f0 of made) {
       const abs = path.join(raw, f0);
-      // Merged books are named after the title (KCC adds " [fused]" to the first book's name).
-      const f = j.merge ? path.basename(f0).replace(/^.*?\s*\[fused\]/, cleanName(o.title || j.inputs[0].label, 150)) : f0;
+      // Back to real names (KCC names files after book1… and adds " [fused]" to merged ones).
+      const base = path.basename(f0);
+      const m = /^(book\d+)(?:\s*\[fused\])?(.*)$/.exec(base);
+      const f = m && names.has(m[1]) ? `${names.get(m[1])}${m[2]}` : base;
       if (via && /\.epub$/i.test(f)) {
         const target = o.format;
         const dest = path.join(out, `${stemOf(f)}.${target}`);
@@ -574,6 +650,7 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
       } else await fsp.rename(abs, path.join(out, path.basename(f)));
     }
     await fsp.rm(raw, { recursive: true, force: true }).catch(() => {});
+    await fsp.rm(path.join(path.dirname(out), 'in'), { recursive: true, force: true }).catch(() => {});
   }
 
   async function runCalibre(j, out, stage) {
@@ -799,7 +876,7 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
   }
   setInterval(() => sweep().catch(() => {}), 3600e3).unref?.();
   setTimeout(() => sweep().catch(() => {}), 30e3).unref?.();
-  detecting.then(() => pump());
+  detecting.then(() => { pump(); selfTest().catch((err) => console.error(`Book Manager: ${err.message}`)); });
 
   // --- HTTP ------------------------------------------------------------------------------------------
   async function receive(req, dest, limit) {
@@ -819,7 +896,7 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
   }
   const statusOf = (me, canChange) => ({
     mock, canChange, canLibrary: canChange && Boolean(getLibraryFolder()), libraryFolder: Boolean(getLibraryFolder()), files: filesEnabled(),
-    tools: { kcc: Boolean(tools.kcc), kccVersion: tools.kccVersion, kindlegen: Boolean(tools.kindlegen), calibre: Boolean(tools.calibre), ebookMeta: Boolean(tools.ebookMeta), kfx: tools.kfx, sevenZip: Boolean(getSevenZip()) },
+    tools: { kcc: Boolean(tools.kcc), kccVersion: tools.kccVersion, kccTest: canChange ? tools.kccTest || null : tools.kccTest ? { ok: tools.kccTest.ok } : null, kindlegen: Boolean(tools.kindlegen), calibre: Boolean(tools.calibre), ebookMeta: Boolean(tools.ebookMeta), kfx: tools.kfx, sevenZip: Boolean(getSevenZip()) },
     settings: canChange ? { ...state.settings, found: { kcc: tools.kcc || '', kindlegen: tools.kindlegen || '' } } : { concurrency: state.settings.concurrency, keepDays: state.settings.keepDays },
     profiles: PROFILES.map(([id, name, w, hgt, group]) => ({ id, name, w, h: hgt, group })),
     presets: state.presets[me.id] || [], kindle: ebooks.kindleDevices(),
@@ -843,10 +920,11 @@ function createBookManager({ dataDir, mock = false, ebooks, getSevenZip = () => 
         if (b.keepDays != null) s.keepDays = int(b.keepDays, 1, 365, 7);
         await save(true);
         await detect();
+        await selfTest();
         pump();
         return sendJson(res, 200, statusOf(me, canChange));
       }
-      if (p === '/recheck' && post) { await detect(); return sendJson(res, 200, statusOf(me, canChange)); }
+      if (p === '/recheck' && post) { await detect(); await selfTest(); return sendJson(res, 200, statusOf(me, canChange)); }
       if (p === '/presets' && post) {
         const b = await readJson(req);
         const list = Array.isArray(b.presets) ? b.presets : [];

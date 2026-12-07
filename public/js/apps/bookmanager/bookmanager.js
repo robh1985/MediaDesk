@@ -118,6 +118,7 @@ class BookManager {
     const t = this.st.tools;
     const notes = [];
     if (!t.kcc) notes.push(h('div', { class: 'notice bm-notice' }, h('b', {}, 'Kindle Comic Converter (KCC) isn’t installed on the server, '), 'so comics and manga can’t be converted yet. ', this.st.canChange ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); this.settingsDialog(); } }, 'How to add it') : 'Ask an admin to add it (Settings → Book Manager).'));
+    if (t.kcc && t.kccTest && !t.kccTest.ok) notes.push(h('div', { class: 'notice bm-notice' }, h('b', {}, 'KCC is installed but its test conversion failed, '), 'so comic conversions will probably fail too. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); this.settingsDialog(); } }, 'See why')));
     if (!t.calibre) notes.push(h('div', { class: 'notice bm-notice' }, h('b', {}, 'Calibre isn’t installed on the server, '), 'so other eBooks can’t be converted and AZW3/MOBI comics need KindleGen.'));
     if (this.st.mock) notes.push(h('div', { class: 'notice bm-notice' }, 'Demo mode: conversions pretend, and make a copy of the book.'));
     return notes;
@@ -409,6 +410,9 @@ export function renderToolsInto(container, st, onChange, close) {
   const parts = [
     h('h4', {}, 'On the server'),
     row(t.kcc, `Kindle Comic Converter${t.kccVersion ? ` ${t.kccVersion}` : ''}`, 'converts comics and manga (needed for Comics and manga).', h('span', {}, 'Windows: download the command-line ', h('b', {}, 'kcc_c2e'), ' .exe from ', h('a', { href: 'https://github.com/ciromattia/kcc/releases', target: '_blank', rel: 'noopener' }, 'KCC’s releases'), ' and put its full path below. Docker: the image includes it. Elsewhere: install KCC and put kcc-c2e on the PATH, or the path of kcc-c2e.py.')),
+    t.kcc && t.kccTest ? (t.kccTest.ok ? row(true, 'KCC test conversion', 'a two-page test comic converted, so KCC works on this server.') : h('div', { class: 'bm-tool' }, h('span', { class: 'bm-tool-ok bad', html: I.x }), h('div', {}, h('b', {}, 'KCC test conversion failed'), ` — ${t.kccTest.error || 'see the log'}`,
+      h('div', { class: 'muted small' }, 'KCC starts but can’t convert. Check that the .exe is KCC’s command-line one (kcc_c2e, not the KCC window app), and that 7-Zip is set up (Settings → Files).'),
+      t.kccTest.log?.length ? h('details', {}, h('summary', { class: 'small' }, 'KCC’s output'), h('pre', { class: 'bm-log' }, t.kccTest.log.join('\n'))) : null))) : null,
     row(t.calibre, 'Calibre', 'converts other eBooks, makes AZW3/MOBI comics when KindleGen isn’t there, and writes book details.', 'Install Calibre on the server (Settings → Books has the details).'),
     row(t.sevenZip, '7-Zip', 'opens CBR, CB7 and CBT comics.', 'Settings → Files.'),
     row(t.kindlegen, 'KindleGen', 'lets KCC make MOBI/AZW3 itself (optional; Calibre is used otherwise).', 'Install Kindle Previewer 3 (it includes kindlegen.exe), or put kindlegen on the PATH, then set its path below.'),
