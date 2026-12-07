@@ -44,6 +44,13 @@ export function buildScroll(app) {
 
   const sections = [];
   let observer = null;
+  let resizer = null;
+  // Each page keeps its own shape; "Whole page" also keeps it no taller than the screen.
+  const sizePage = (s) => {
+    const a = Number(s.dataset.aspect) || 0.7;
+    s.style.aspectRatio = String(a);
+    s.style.maxWidth = p.fit === 'width' ? '' : `calc(var(--sh, 80vh) * ${a})`;
+  };
   const style = () => {
     col.className = `ebk-scrollcol ebk-flow ebk-flow-s ebk-font-${p.font || 'serif'}`;
     Object.assign(col.style, { fontSize: `${p.size || 17}px`, lineHeight: String(p.leading || 1.55), textAlign: p.justify === false ? 'left' : 'justify' });
@@ -61,12 +68,15 @@ export function buildScroll(app) {
         en.target.dataset.done = '1';
         const i = Number(en.target.dataset.page);
         const w = en.target.clientWidth;
-        const el = book.renderPage(i, { width: w, height: w / (book.aspect || 0.7) });
+        const el = book.renderPage(i, { width: w, height: w / (book.aspect || 0.7), natural: true, onAspect: (a) => { if (a > 0) { en.target.dataset.aspect = String(a); sizePage(en.target); } } });
         if (el) en.target.append(el);
       }
     }, { root: scroller, rootMargin: '600px 0px' });
+    resizer = new ResizeObserver(() => col.style.setProperty('--sh', `${Math.max(200, scroller.clientHeight - 24)}px`));
+    resizer.observe(scroller);
     for (let i = 0; i < count; i++) {
-      const s = h('div', { class: 'ebk-scroll-page', dataset: { page: String(i) }, style: { aspectRatio: String(book.aspect || 0.7) } });
+      const s = h('div', { class: 'ebk-scroll-page', dataset: { page: String(i), aspect: String(book.aspects?.get(i) || book.aspect || 0.7) } });
+      sizePage(s);
       sections.push(s);
       col.append(s);
       observer.observe(s);
@@ -134,6 +144,6 @@ export function buildScroll(app) {
     scroller.focus({ preventScroll: true });
   });
   // Text settings change: same place, new look.
-  app.restyleScroll = () => { const pos = position(); style(); goTo(pos.i, pos.frac); };
-  app.scrollCleanup = () => { clearTimeout(saveT); save(); observer?.disconnect(); app.restyleScroll = null; app.scrollCleanup = null; };
+  app.restyleScroll = () => { const pos = position(); if (book.reflows) style(); else sections.forEach(sizePage); goTo(pos.i, pos.frac); };
+  app.scrollCleanup = () => { clearTimeout(saveT); save(); observer?.disconnect(); resizer?.disconnect(); app.restyleScroll = null; app.scrollCleanup = null; };
 }

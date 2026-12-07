@@ -56,7 +56,7 @@ const I = {
 };
 
 const PREFS_KEY = 'mediadesk.ebooks';
-const DEFAULT_PREFS = { font: 'serif', size: 17, leading: 1.55, paper: 'white', backdrop: 'dark', sound: true, mode: 'auto', autoSeconds: 6, justify: true };
+const DEFAULT_PREFS = { font: 'serif', size: 17, leading: 1.55, paper: 'white', backdrop: 'dark', sound: true, mode: 'auto', autoSeconds: 6, justify: true, fit: 'auto' };
 const loadPrefs = () => { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return { ...DEFAULT_PREFS }; } };
 const savePrefs = (p) => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* private mode */ } };
 
@@ -369,6 +369,7 @@ class EbookReader {
     this.reader = h('div', { class: `ebk-reader backdrop-${this.prefs.backdrop} paper-${this.prefs.paper}` }, loading);
     clear(this.main, this.reader);
     const book = bookFor(src);
+    book.fit = this.prefs.fit || 'auto';
     this.book = book;
     let state = null;
     try {
@@ -711,6 +712,18 @@ class EbookReader {
       pop.remove();
       this.buildReader();
     };
+    // Page fit (PDFs and comics, whose pages can each be a different size).
+    const setFit = (v) => { book.fit = v; apply({ fit: v }, false); if (this.fb) this.fb.refreshPages(); else this.restyleScroll?.(); };
+    const fitRows = () => {
+      const cur = p.fit || 'auto';
+      if (!this.fb) {
+        const v = cur === 'width' ? 'width' : 'page';
+        return [h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Page fit'), seg([['page', 'Whole page'], ['width', 'Fit width']], v, setFit)),
+          h('p', { class: 'ebk-pop-note' }, v === 'width' ? 'Each page fills the width; scroll to see all of a tall page.' : 'Each page fits the screen’s height, so you see all of it at once.')];
+      }
+      return [h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Page fit'), seg([['auto', 'Auto'], ['page', 'Whole'], ['width', 'Width'], ['height', 'Height']], cur, setFit)),
+        h('p', { class: 'ebk-pop-note' }, { auto: 'Each page fills the page when its shape is close, and shows whole when it isn’t. Never stretched.', page: 'Every page shows whole, with a margin if its shape differs.', width: 'Pages fill the width; a taller page is trimmed top and bottom.', height: 'Pages fill the height; a wider page is trimmed at the sides.' }[cur])];
+    };
     const draw = () => clear(pop,
       h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Layout'), seg([['flip', 'Pages'], ['scroll', 'Scrolling']], p.layout || 'flip', setLayout)),
       book.reflows ? [
@@ -720,6 +733,7 @@ class EbookReader {
         h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Spacing'), seg([[1.35, 'Tight'], [1.55, 'Normal'], [1.8, 'Loose']], p.leading, (v) => apply({ leading: v }))),
         h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Page'), seg([['white', 'White'], ['sepia', 'Sepia'], ['night', 'Night']], p.paper, (v) => apply({ paper: v }, false))),
       ] : null,
+      !book.reflows ? fitRows() : null,
       h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Background'), seg([['dark', 'Dark'], ['wood', 'Wood'], ['light', 'Light']], p.backdrop, (v) => apply({ backdrop: v }, false))),
       this.fb ? h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Auto-flip'), seg([[3, '3s'], [6, '6s'], [10, '10s']], p.autoSeconds, (v) => { apply({ autoSeconds: v }, false); if (this.auto) { this.toggleAuto(); this.toggleAuto(); } })) : null);
     draw();

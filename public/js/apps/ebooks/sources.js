@@ -28,6 +28,22 @@ function pdfjs() {
 }
 
 const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp' };
+// How a page picture fills its page (PDF and comic pages can each be a different size): 'auto' fills
+// the page when the shapes are close (trimming a sliver, never stretching) and shows the whole page
+// otherwise; 'page' always shows all of it; 'width' and 'height' fill that way and trim the rest.
+// Returns 'cover' or 'contain', for object-fit.
+export function pageFit(mode, pageAspect, frameAspect) {
+  if (!pageAspect || !frameAspect) return 'contain';
+  const r = pageAspect / frameAspect;
+  if (mode === 'page') return 'contain';
+  if (mode === 'width') return r < 1 ? 'cover' : 'contain';
+  if (mode === 'height') return r > 1 ? 'cover' : 'contain';
+  return Math.abs(r - 1) <= 0.15 ? 'cover' : 'contain';
+}
+// The usual page shape: the median of a few pages spread through the book, so an odd cover or
+// a double-page spread doesn't set the size of every page.
+const median = (list) => { const a = list.filter((x) => x > 0 && Number.isFinite(x)).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : 0; };
+const samples = (count, n) => { const out = new Set(); for (let k = 0; k < n; k++) out.add(Math.min(count - 1, Math.floor(((k + 0.5) * count) / n))); return [...out]; };
 const naturalSort = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '');
 function resolvePath(base, rel) {
@@ -408,9 +424,10 @@ class PdfBook {
     this.task = task;
     this.doc = await task.promise;
     this.count = this.doc.numPages;
-    const first = await this.doc.getPage(1);
-    const vp = first.getViewport({ scale: 1 });
-    this.aspect = vp.width / vp.height;
+    this.aspects = new Map();
+    const pageAspect = async (i) => { const vp = (await this.doc.getPage(i + 1)).getViewport({ scale: 1 }); const a = vp.width / vp.height; this.aspects.set(i, a); return a; };
+    const first = await pageAspect(0);
+    this.aspect = median(await Promise.all(samples(this.count, Math.min(this.count, 15)).map((i) => pageAspect(i).catch(() => 0)))) || first;
     const info = await this.doc.getMetadata().catch(() => null);
     this.title = info?.info?.Title?.trim() || this.src.title || 'Untitled';
     this.author = info?.info?.Author?.trim() || this.src.author || '';
@@ -442,14 +459,24 @@ class PdfBook {
 
   renderPage(i, size) {
     const canvas = h('canvas', { class: 'ebk-pdfcanvas' });
-    const box = h('div', { class: 'ebk-pdfpage' }, canvas);
+    const box = h('div', { class: `ebk-pdfpage${size.natural ? ' natural' : ''}` }, canvas);
+    const known = this.aspects.get(i);
+    if (known && size.natural) size.onAspect?.(known);
     this.enqueue(async () => {
       const page = await this.doc.getPage(i + 1);
       const vp1 = page.getViewport({ scale: 1 });
-      const scale = (size.width / vp1.width) * Math.min(3, (window.devicePixelRatio || 1) * this.zoom);
+      const a = vp1.width / vp1.height;
+      this.aspects.set(i, a);
+      const fit = size.natural ? 'natural' : pageFit(this.fit, a, size.width / size.height);
+      const fw = size.width / vp1.width;
+      const fh = size.height ? size.height / vp1.height : fw;
+      const base = fit === 'natural' ? fw : fit === 'cover' ? Math.max(fw, fh) : Math.min(fw, fh);
+      const scale = base * Math.min(3, (window.devicePixelRatio || 1) * this.zoom);
       const vp = page.getViewport({ scale });
       canvas.width = Math.floor(vp.width);
       canvas.height = Math.floor(vp.height);
+      if (fit === 'natural') size.onAspect?.(a);
+      else canvas.style.objectFit = fit;
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
       box.classList.add('ready');
     });
@@ -519,8 +546,10 @@ class ComicBook {
     this.count = this.files.length;
     this.title = this.src.title || 'Comic';
     this.author = this.src.author || '';
-    const first = await this.url(0);
-    this.aspect = await new Promise((resolve) => { const im = new Image(); im.onload = () => resolve(im.naturalWidth / im.naturalHeight || 0.66); im.onerror = () => resolve(0.66); im.src = first; });
+    this.aspects = new Map();
+    const pageAspect = async (i) => { const u = await this.url(i); return new Promise((resolve) => { const im = new Image(); im.onload = () => { const a = im.naturalWidth / im.naturalHeight || 0; this.aspects.set(i, a); resolve(a); }; im.onerror = () => resolve(0); im.src = u; }); };
+    const first = await pageAspect(0);
+    this.aspect = median(await Promise.all(samples(this.count, Math.min(this.count, 9)).map(pageAspect))) || first || 0.66;
     this.toc = [];
     onProgress?.(1);
   }
@@ -536,10 +565,16 @@ class ComicBook {
 
   paginate() { return this.count; }
   pageLabel(i) { return String(i + 1); }
-  renderPage(i) {
+  renderPage(i, size = {}) {
     const img = h('img', { class: 'ebk-comicimg', alt: `Page ${i + 1}`, draggable: 'false' });
+    const fit = (a) => {
+      if (size.natural) size.onAspect?.(a);
+      else if (size.width && size.height) img.style.objectFit = pageFit(this.fit, a, size.width / size.height);
+    };
+    if (this.aspects.get(i)) fit(this.aspects.get(i));
+    img.addEventListener('load', () => { const a = img.naturalWidth / img.naturalHeight; if (a) { this.aspects.set(i, a); fit(a); } });
     this.url(i).then((u) => { img.src = u; });
-    return h('div', { class: 'ebk-comicpage' }, img);
+    return h('div', { class: `ebk-comicpage${size.natural ? ' natural' : ''}` }, img);
   }
   async search() { return []; }
   destroy() { for (const u of this.urls.values()) URL.revokeObjectURL(u); }

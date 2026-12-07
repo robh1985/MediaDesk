@@ -220,10 +220,10 @@
 .ebk-flow hr { border: 0; text-align: center; margin: 1em 0; }
 .ebk-flow hr::after { content: '❧'; opacity: .6; }
 .ebk-flow .drop::first-letter, .ebk-flow p.ebk-drop::first-letter { float: left; font-size: 3.1em; line-height: .85; padding: .06em .08em 0 0; }
-.ebk-pdfpage { background: #fff; display: flex; align-items: center; justify-content: center; }
+.ebk-pdfpage { display: flex; align-items: center; justify-content: center; }
 .ebk-pdfcanvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .2s; }
 .ebk-pdfpage.ready .ebk-pdfcanvas { opacity: 1; }
-.ebk-comicpage { background: #fff; display: flex; align-items: center; justify-content: center; }
+.ebk-comicpage { display: flex; align-items: center; justify-content: center; }
 .ebk-comicimg { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 @media (max-width: 700px) {
@@ -594,7 +594,10 @@ div.bkp-cover.big > .ebk-madecover { font-size: 12px; }
 .ebk-scroll-cover { margin: -8px auto 2.4em; max-width: 340px; }
 .ebk-scroll-cover img { width: 100%; height: auto; display: block; border-radius: 3px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
 .ebk-scrollcol.pages { width: min(900px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 12px; }
-.ebk-scroll-page { position: relative; width: 100%; background: var(--ebk-paper); box-shadow: 0 4px 18px rgba(0,0,0,.3); overflow: hidden; }
+.ebk-scroll-page { position: relative; width: 100%; margin-inline: auto; background: var(--ebk-paper); box-shadow: 0 4px 18px rgba(0,0,0,.3); overflow: hidden; }
 .ebk-scroll-page > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ebk-scroll-page img, .ebk-scroll-page canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
 @media (max-width: 760px) { .ebk-scrollcol.ebk-flow-s { width: 100%; margin: 0; border-radius: 0; box-shadow: none; } }
+/* Page fit: the margin around a page whose shape differs is the page colour, not a white band */
+.ebk-pop-note { margin: -4px 0 0; font-size: 11.5px; line-height: 1.35; opacity: .7; }
+.ebk-comicpage, .ebk-pdfpage { background: var(--ebk-paper, #fff); }
