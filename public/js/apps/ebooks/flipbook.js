@@ -61,7 +61,8 @@ function flipSound() {
 export class Flipbook {
   // opts: count, renderPage(i) → element, aspect (page width / height), mode ('auto' | 'single' |
   // 'double'), hardCovers, sound, onChange(page), onResize({ width, height, double }),
-  // onZoom(zoom), onTap(page, event) (a click on a page that didn't turn it)
+  // onZoom(zoom), onTap(page, event) (a click on a page that didn't turn it), tight (no margins),
+  // onPlainTap(event) → true when the caller handled a plain tap (reading mode's tap zones)
   constructor(container, opts) {
     this.c = container;
     this.o = { mode: 'auto', aspect: 0.7, hardCovers: true, sound: true, ...opts };
@@ -103,10 +104,14 @@ export class Flipbook {
     const ch = this.root.clientHeight;
     if (!cw || !ch) return;
     const a = this.o.aspect;
-    const padX = cw < 600 ? 10 : 70;
-    const padY = cw < 600 ? 10 : 26;
+    // Reading mode (tight): the page as large as the screen allows. Short screens (a phone on its
+    // side) keep only a small margin too.
+    const tight = this.o.tight;
+    const short = cw < 600 || ch < 520;
+    const padX = tight ? 2 : short ? 10 : 70;
+    const padY = tight ? 2 : short ? 8 : 26;
     const fitH = (across) => Math.min(ch - padY * 2, (cw - padX * 2) / across / a);
-    const wantDouble = this.o.mode === 'double' || (this.o.mode === 'auto' && fitH(2) >= fitH(1) * 0.62 && cw > 700);
+    const wantDouble = this.o.mode === 'double' || (this.o.mode === 'auto' && fitH(2) >= fitH(1) * (tight ? 0.95 : 0.62) && cw > 700);
     const H = Math.max(120, Math.floor(fitH(wantDouble ? 2 : 1)));
     const W = Math.floor(H * a);
     const changed = W !== this.W || H !== this.H || wantDouble !== this.isDouble;
@@ -487,6 +492,7 @@ export class Flipbook {
         // A click: turn the page that was clicked (outer half), or pass it on.
         const zone = d.zone;
         if (d.target) { this.o.onTap?.(this.page, { target: d.target, preventDefault: () => {} }); return; }
+        if (this.o.onPlainTap?.(d.e)) return;
         if (zone.dir > 0 ? this.canGo(1) : this.canGo(-1)) {
           const f = this.startFlip(this.spread, this.spread + zone.dir, zone.corner);
           this.run(f, true, { arc: true });

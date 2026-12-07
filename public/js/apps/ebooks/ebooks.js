@@ -411,7 +411,7 @@ class EbookReader {
       h('div', { class: 'ebk-top-title' }, h('b', {}, book.title), book.author ? h('span', {}, book.author) : null),
       this.whereEl);
     // Links in a book are followed by the reader (tap), never by the browser.
-    this.stage = h('div', { class: 'ebk-stage', onclick: (e) => { if (e.target.closest('a')) e.preventDefault(); } });
+    this.stage = h('div', { class: 'ebk-stage', onclick: (e) => { if (e.target.closest('a')) e.preventDefault(); else if (this.reading && !e.target.closest('.fb-book')) this.readingTap(e.clientX); } });
     const arrowL = h('button', { class: 'ebk-arrow left', 'aria-label': 'Previous page', html: I.back, onclick: () => this.fb?.prev() });
     const arrowR = h('button', { class: 'ebk-arrow right', 'aria-label': 'Next page', html: I.next, onclick: () => this.fb?.next() });
     this.arrows = [arrowL, arrowR];
@@ -445,7 +445,7 @@ class EbookReader {
     this.side = h('div', { class: 'ebk-side', hidden: true });
     this.strip = h('div', { class: 'ebk-strip', hidden: true });
     clear(this.reader, top, this.offerToKeep(), h('div', { class: 'ebk-mid' }, this.side, h('div', { class: 'ebk-stagewrap' }, this.stage, arrowL, arrowR), ), this.strip, bottom);
-    this.reader.className = `ebk-reader backdrop-${this.prefs.backdrop} paper-${this.prefs.paper}`;
+    this.reader.className = `ebk-reader backdrop-${this.prefs.backdrop} paper-${this.prefs.paper}${this.reading ? ' reading' : ''}`;
 
     // The flipbook. EPUB pages are laid out for the page size it settles on.
     let pending = null;
@@ -476,6 +476,8 @@ class EbookReader {
       onChange: (page) => this.changed(page),
       onZoom: (z) => { this.reader.classList.toggle('zoomed', z > 1); if (book.setZoom) { book.setZoom(z); clearTimeout(this.zoomT); this.zoomT = setTimeout(() => this.fb.refreshPages(), 250); } },
       onTap: (page, e) => this.tap(e),
+      onPlainTap: (e) => (this.reading ? this.readingTap(e.clientX) : false),
+      tight: Boolean(this.reading),
     });
     if (book.reflows) onResize(pending || this.size);
     else { this.fb.reset(book.count, startPage()); this.afterLayout(); }
@@ -549,6 +551,7 @@ class EbookReader {
     else if (e.key === '-') this.fb.setZoom(this.fb.zoom / 1.4);
     else if (e.key === 'Escape') {
       if (this.fb.zoom > 1) this.fb.setZoom(1);
+      else if (this.reading) this.setReading(false);
       else if (!this.side.hidden || !this.strip.hidden) { this.closePanel(); this.strip.hidden = true; } else return;
       e.preventDefault();
     }
@@ -576,9 +579,43 @@ class EbookReader {
     this.auto = setInterval(() => { if (this.fb?.canGo(1)) this.fb.next(); else this.toggleAuto(); }, (this.prefs.autoSeconds || 6) * 1000);
   }
 
-  fullscreen() {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else this.reader.requestFullscreen?.().catch(() => toast('Full screen isn’t available here', { timeout: 2500 }));
+  // Full screen is a reading mode, like the Kindle app's: only the book, as large as the screen
+  // allows. A tap in the middle shows or hides the controls, a tap near the left or right edge
+  // turns the page. Escape, the button again, or leaving the browser's full screen ends it.
+  fullscreen() { this.setReading(!this.reading); }
+  setReading(on) {
+    on = Boolean(on && this.reader);
+    if (on === Boolean(this.reading)) return;
+    this.reading = on;
+    document.querySelector('.ebk-pop')?.remove();
+    this.reader?.classList.toggle('reading', on);
+    this.reader?.classList.remove('controls');
+    this.reader?.querySelectorAll('[aria-label="Full screen"]').forEach((b) => b.classList.toggle('on', on));
+    if (on) {
+      if (!document.fullscreenElement) this.reader.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+      if (!this.fsWatch) {
+        this.fsWatch = () => { if (!document.fullscreenElement && this.fsWasOn) this.setReading(false); this.fsWasOn = Boolean(document.fullscreenElement); };
+        document.addEventListener('fullscreenchange', this.fsWatch);
+      }
+      navigator.wakeLock?.request('screen').then((l) => { this.wakeLock = l; }).catch(() => {});
+      const seen = Number(localStorage.getItem('mediadesk.books.readingHint') || 0);
+      if (seen < 3) { localStorage.setItem('mediadesk.books.readingHint', String(seen + 1)); toast('Reading mode', { body: 'Tap the middle for the controls, or the left and right edges to turn pages.', timeout: 3500 }); }
+    } else {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      this.wakeLock?.release().catch(() => {});
+      this.wakeLock = null;
+    }
+    if (this.fb) { this.fb.o.tight = on; requestAnimationFrame(() => this.fb?.resize(true)); }
+  }
+  // A plain tap in reading mode: the outer thirds turn the page, the middle shows the controls.
+  readingTap(x) {
+    if (!this.reading) return false;
+    const r = this.stage?.getBoundingClientRect() || this.reader.getBoundingClientRect();
+    const f = (x - r.left) / Math.max(1, r.width);
+    const showing = this.reader.classList.contains('controls');
+    if (showing || (f >= 0.3 && f <= 0.7) || !this.fb) { this.reader.classList.toggle('controls', !showing); return true; }
+    if (f < 0.3) this.fb.prev(); else this.fb.next();
+    return true;
   }
 
   toggleBookmark() {
@@ -691,7 +728,7 @@ class EbookReader {
     const apply = (patch, relayout = true) => {
       Object.assign(p, patch);
       savePrefs(p);
-      this.reader.className = `ebk-reader backdrop-${p.backdrop} paper-${p.paper}${this.restyleScroll ? ' ebk-scrollmode' : ''}${this.reader.classList.contains('side-open') ? ' side-open' : ''}`;
+      this.reader.className = `ebk-reader backdrop-${p.backdrop} paper-${p.paper}${this.restyleScroll ? ' ebk-scrollmode' : ''}${['side-open', 'reading', 'controls'].filter((c) => this.reader.classList.contains(c)).map((c) => ` ${c}`).join('')}`;
       if (relayout && this.restyleScroll) this.restyleScroll();
       else if (relayout && book.reflows && this.size && this.fb) {
         const anchorPos = book.anchorOf(this.fb.page);
@@ -750,6 +787,7 @@ class EbookReader {
     this.readSecs = 0;
   }
   closeBook() {
+    this.setReading(false);
     clearInterval(this.readTimer);
     this.reportReading();
     if (this.fb) { this.saveState(); this.fb.destroy(); }

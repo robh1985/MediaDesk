@@ -40,7 +40,7 @@ export function buildScroll(app) {
     src.download ? h('a', { class: 'ebk-tbtn', title: 'Download', 'aria-label': 'Download', href: src.download, download: src.name || '', html: I.download }) : null);
   const bottom = h('div', { class: 'ebk-bottom' }, h('div', { class: 'ebk-slider-wrap' }, slider), tools);
   clear(app.reader, top, app.offerToKeep(), h('div', { class: 'ebk-mid' }, toc, h('div', { class: 'ebk-stagewrap' }, scroller)), bottom);
-  app.reader.className = `ebk-reader ebk-scrollmode backdrop-${p.backdrop} paper-${p.paper}`;
+  app.reader.className = `ebk-reader ebk-scrollmode backdrop-${p.backdrop} paper-${p.paper}${app.reading ? ' reading' : ''}`;
 
   const sections = [];
   let observer = null;
@@ -108,6 +108,8 @@ export function buildScroll(app) {
     const ci = book.chapters.findIndex((c) => c.href === href.split('#')[0]);
     if (ci >= 0) goTo(ci);
   };
+  // Reading mode: a tap shows or hides the controls.
+  scroller.addEventListener('click', (e) => { if (app.reading && !e.target.closest('a')) app.reader.classList.toggle('controls'); });
   col.addEventListener('click', (e) => {
     const a = e.target.closest('a');
     if (!a) return;
