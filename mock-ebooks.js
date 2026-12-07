@@ -305,10 +305,52 @@ function plainText() {
   ])}`;
 }
 
+// --- Audiobooks: short WAV tracks of soft tones (8 kHz, 8-bit, mono), one pitch per chapter --------
+function toneWav(seconds, base) {
+  const rate = 8000;
+  const n = Math.floor(seconds * rate);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + n, 4); head.write('WAVE', 8); head.write('fmt ', 12);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate, 28); head.writeUInt16LE(1, 32); head.writeUInt16LE(8, 34);
+  head.write('data', 36); head.writeUInt32LE(n, 40);
+  const data = Buffer.alloc(n);
+  const notes = [1, 5 / 4, 3 / 2, 2, 3 / 2, 5 / 4];
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const k = Math.floor(t / 1.5);
+    const f = base * notes[k % notes.length];
+    const env = Math.sin(Math.PI * ((t % 1.5) / 1.5)) ** 2;
+    data[i] = 128 + Math.round(40 * env * Math.sin(2 * Math.PI * f * t));
+  }
+  return Buffer.concat([head, data]);
+}
+function writeAudiobooks(dir) {
+  // A book you can read or listen to: the story's EPUB with its audiobook, in a folder of its own.
+  const lk = path.join(dir, 'Audiobooks', 'Ada Thorne', 'The Lighthouse Keeper {Sam Reader}');
+  fs.mkdirSync(lk, { recursive: true });
+  fs.writeFileSync(path.join(lk, 'The Lighthouse Keeper.epub'), storyEpub());
+  ['The Keeper', 'A Letter from the Mainland', 'The Storm', 'Follow Me Home'].forEach((t, i) => fs.writeFileSync(path.join(lk, `${String(i + 1).padStart(2, '0')} - ${t}.wav`), toneWav(24, 262 + i * 30)));
+  // A series of two audiobooks (the second on two "discs").
+  const s1 = path.join(dir, 'Audiobooks', 'A. Rowan', 'The Sallow Coast', '1 - Storm Lanterns (2019)');
+  fs.mkdirSync(s1, { recursive: true });
+  ['Low Water', 'The Lantern Men', 'High Tide'].forEach((t, i) => fs.writeFileSync(path.join(s1, `${String(i + 1).padStart(2, '0')} ${t}.wav`), toneWav(20, 220 + i * 25)));
+  fs.writeFileSync(path.join(s1, 'cover.png'), coverPng([20, 40, 70], [200, 140, 60]));
+  const s2 = path.join(dir, 'Audiobooks', 'A. Rowan', 'The Sallow Coast', '2 - The Long Tide (2021)');
+  for (const [d, parts] of [['CD 1', ['Ebb', 'Slack Water']], ['CD 2', ['Flood', 'Home Port']]]) {
+    fs.mkdirSync(path.join(s2, d), { recursive: true });
+    parts.forEach((t, i) => fs.writeFileSync(path.join(s2, d, `${String(i + 1).padStart(2, '0')} ${t}.wav`), toneWav(18, 196 + i * 40 + (d === 'CD 2' ? 60 : 0))));
+  }
+  fs.writeFileSync(path.join(s2, 'cover.png'), coverPng([10, 60, 60], [230, 220, 180]));
+  // A single file at the top of the books folder is a book of its own.
+  fs.writeFileSync(path.join(dir, 'A Short Walk - Margaret Hale.wav'), toneWav(30, 330));
+}
+
 function createSample() {
   const dir = path.join(os.tmpdir(), 'mediadesk-demo-books');
+  fs.rmSync(path.join(dir, 'Audiobooks'), { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'Comics'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'The Lighthouse Keeper.epub'), storyEpub());
+  fs.rmSync(path.join(dir, 'The Lighthouse Keeper.epub'), { force: true });
+  writeAudiobooks(dir);
   fs.writeFileSync(path.join(dir, 'The Kitchen Garden - MediaDesk.pdf'), gardenPdf());
   fs.writeFileSync(path.join(dir, 'Comics', 'Space Cat.cbz'), comicCbz());
   // The same comic as a RAR (.cbr), and books in other formats.
@@ -326,4 +368,4 @@ function zipFilesOf(buf) {
   return [...zipEntries(buf).values()].map((e) => [e.name, zipRead(buf, e)]);
 }
 
-module.exports = { createSample, zip, rar, storyEpub, gardenPdf, comicCbz, kindleMobi, fableFb2, plainText };
+module.exports = { createSample, toneWav, zip, rar, storyEpub, gardenPdf, comicCbz, kindleMobi, fableFb2, plainText };

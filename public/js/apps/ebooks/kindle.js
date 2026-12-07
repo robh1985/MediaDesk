@@ -114,7 +114,7 @@ export function kindleDialog(app, b) {
     h('section', { class: 'ebk-kopt' },
       h('h4', {}, '📲 Download for the Kindle app'),
       h('p', { class: 'muted small' }, asIs ? `Saves the ${fileType} file on this device, for the Kindle app to open.` : `Makes a Kindle copy (AZW3) of this ${b.format.toUpperCase()} book and saves it on this device, for the Kindle app to open.`),
-      canDownload ? null : h('p', { class: 'ebk-kwarn small' }, `A ${b.format.toUpperCase()} book needs Calibre on the MediaDesk server to become a Kindle book. See Settings → eBook Reader.`),
+      canDownload ? null : h('p', { class: 'ebk-kwarn small' }, `A ${b.format.toUpperCase()} book needs Calibre on the MediaDesk server to become a Kindle book. See Settings → Books.`),
       h('div', { class: 'btn-row' }, download)),
     h('section', { class: 'ebk-kopt' },
       h('h4', {}, '✉ Send to Kindle by email'),
@@ -143,8 +143,8 @@ function libraryTarget(app) {
   showNew();
   const toMine = h('input', { type: 'checkbox', checked: true });
   return {
-    problem: !lib.configured ? 'Choose a books folder first (Settings → eBook Reader)' : !lib.writable ? 'MediaDesk can’t write to the books folder' : null,
-    intro: 'Choose books on this device to copy to the MediaDesk server. They’re added to the library everyone shares, so you (and others) can read them in the eBook Reader on any device.',
+    problem: !lib.configured ? 'Choose a books folder first (Settings → Books)' : !lib.writable ? 'MediaDesk can’t write to the books folder' : null,
+    intro: 'Choose books on this device to copy to the MediaDesk server. They’re added to the library everyone shares, so you (and others) can read them in Books on any device.',
     picker: h('div', {}, h('div', { class: 'ebk-krowfields' }, h('label', { class: 'field' }, h('span', {}, 'Put them in'), sel), newName), h('label', { class: 'check small' }, toMine, ' Add them to my ♥ Mine list')),
     // Books already in the library (same file name and size).
     async begin() {
@@ -167,7 +167,7 @@ export function filesTarget(fm) {
   showNew();
   return {
     problem: null,
-    intro: `Choose books on this device to copy into ${fm.folderName} on the MediaDesk server.${fm.inLibrary ? ' This folder is in the eBook Reader’s books folder, so they’re added to your library too.' : ''}`,
+    intro: `Choose books on this device to copy into ${fm.folderName} on the MediaDesk server.${fm.inLibrary ? ' This folder is in Books’ books folder, so they’re added to your library too.' : ''}`,
     picker: h('div', { class: 'ebk-krowfields' }, h('label', { class: 'field' }, h('span', {}, 'Put them in'), sel), newName),
     async begin() {
       const sub = sel.value === '__new' ? newName.value.trim().replace(/[\\/]+/g, ' ') || suggested : '';

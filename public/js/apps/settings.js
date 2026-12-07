@@ -70,8 +70,8 @@ export const settingsApp = {
       admin ? page('files', 'Files', appIconSmall('files'), renderFiles, { desc: 'Shared folders, shares and cloud', scope: 'everyone', keys: 'folders network shares smb nfs webdav cloud google drive onedrive icloud dropbox usb 7-zip archive' }) : null,
       admin ? page('console', 'The Game Console', appIconSmall('console'), renderConsole, { desc: 'Games folder', scope: 'everyone', keys: 'games roms emulator' }) : null,
       has('roms') && (admin || state.config?.canUpdate) ? page('roms', 'ROM Manager', appIconSmall('roms'), (c) => import('./roms.js').then((m) => m.renderRomsSettings(c, { section })), { desc: 'DAT, ROM and ToSort folders', scope: 'everyone', keys: 'roms dat no-intro redump mame tosort romvault collection fix' }) : null,
-      admin ? page('ebooks', 'eBook Reader', appIconSmall('ebooks'), renderEbooks, { desc: 'Books folder and Send to Kindle', scope: 'everyone', keys: 'books kindle calibre library' })
-        : has('ebooks') ? page('ebooks', 'eBook Reader', appIconSmall('ebooks'), renderMyKindle, { desc: 'Send to Kindle', scope: 'account', keys: 'books kindle email' }) : null,
+      admin ? page('ebooks', 'Books', appIconSmall('ebooks'), renderEbooks, { desc: 'Books and audiobooks folders, Match and Send to Kindle', scope: 'everyone', keys: 'ebooks audiobooks kindle calibre library audible google match ffmpeg' })
+        : has('ebooks') ? page('ebooks', 'Books', appIconSmall('ebooks'), renderMyKindle, { desc: 'Send to Kindle', scope: 'account', keys: 'ebooks books kindle email' }) : null,
     ].filter(Boolean);
     // Apps not connected yet wait under "Set up more apps", so the list shows what's in use.
     const ready = apps.filter((p) => !p.service || p.setUp);
@@ -700,10 +700,10 @@ function kindleAddressList(k = {}) {
 function renderMyKindle(container) {
   const k = state.config.ebooks?.kindle || {};
   const list = kindleAddressList(k);
-  container.append(h('div', { class: 'pane-header' }, h('span', { class: 'settings-app-icon', html: appIcon.ebooks }), h('h2', {}, 'eBook Reader')),
+  container.append(h('div', { class: 'pane-header' }, h('span', { class: 'settings-app-icon', html: appIcon.ebooks }), h('h2', {}, 'Books')),
     section('Send to Kindle',
       h('p', { class: 'muted small' }, 'Send books to your Kindle library (every device with the Kindle app). Your Send-to-Kindle address is at amazon.com → Manage Your Content and Devices → Preferences → Personal Document Settings.'),
-      k.smtp?.ready ? null : h('div', { class: 'notice' }, 'An admin still has to set up the email server MediaDesk sends through (Settings → eBook Reader).'),
+      k.smtp?.ready ? null : h('div', { class: 'notice' }, 'An admin still has to set up the email server MediaDesk sends through (Settings → Books).'),
       list.el,
       h('p', { class: 'muted small' }, 'On the same Amazon page, add the address MediaDesk sends from to the Approved Personal Document E-mail List (ask your admin which one).'),
       h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-primary', onclick: async () => {
@@ -755,31 +755,59 @@ function kindleSection(cfg) {
     h('div', { class: 'btn-row' }, save, test));
 }
 
+const AUDIBLE_REGIONS = [['us', 'United States'], ['uk', 'United Kingdom'], ['ca', 'Canada'], ['au', 'Australia'], ['in', 'India'], ['de', 'Germany'], ['fr', 'France'], ['it', 'Italy'], ['es', 'Spain'], ['jp', 'Japan']];
+
 function renderEbooks(container) {
   const cfg = state.config;
-  const input = h('input', { class: 'input', value: cfg.ebooks?.folder || '', disabled: cfg.mock, spellcheck: 'false', placeholder: 'For example D:\\Books or /mnt/books' });
-  const save = h('button', { class: 'btn btn-primary', disabled: cfg.mock }, h('span', { html: icon.check }), 'Save folder');
+  const eb = cfg.ebooks || {};
+  const input = h('input', { class: 'input', value: eb.folder || '', disabled: cfg.mock, spellcheck: 'false', placeholder: 'For example D:\\Books or /mnt/books' });
+  const audioInput = h('input', { class: 'input', value: eb.audiobooksFolder || '', disabled: cfg.mock, spellcheck: 'false', placeholder: 'Optional. For example D:\\Audiobooks or /mnt/audiobooks' });
+  const save = h('button', { class: 'btn btn-primary', disabled: cfg.mock }, h('span', { html: icon.check }), 'Save folders');
   const status = h('div', { class: 'small muted' });
-  container.append(h('div', { class: 'pane-header' }, h('span', { class: 'settings-app-icon', html: appIcon.ebooks }), h('h2', {}, 'eBook Reader')));
-  if (cfg.mock) container.append(h('div', { class: 'notice' }, 'Demo mode: the eBook Reader shows a few small books MediaDesk makes itself, and the folder can’t be changed.'));
+  container.append(h('div', { class: 'pane-header' }, h('span', { class: 'settings-app-icon', html: appIcon.ebooks }), h('h2', {}, 'Books')));
+  if (cfg.mock) container.append(h('div', { class: 'notice' }, 'Demo mode: Books shows a few small books and audiobooks MediaDesk makes itself, and the folders can’t be changed.'));
   container.append(
-    section('Books folder',
-      h('p', { class: 'muted small' }, 'The folder with your eBooks on the computer running MediaDesk, as a full path. Books in it and its subfolders appear in the library, with their covers: EPUB, PDF, Kindle (MOBI, AZW, AZW3), FictionBook (FB2), plain text and comic books (CBZ, CBR, CB7, CBT). Books opened from a device can be added to it. Where you’re up to in each book is kept by MediaDesk, so a book opens at the same page on any device. Books in shared folders can also be opened from Files.'),
-      h('label', { class: 'field' }, h('span', {}, 'Folder'), input),
+    section('Folders',
+      h('p', { class: 'muted small' }, 'Where your eBooks and audiobooks are on the computer running MediaDesk, as full paths. Everything in them and their subfolders appears in Books: EPUB, PDF, Kindle (MOBI, AZW, AZW3), FictionBook (FB2), plain text, comic books (CBZ, CBR, CB7, CBT), and audiobooks (M4B, MP3, M4A, FLAC, OGG, Opus and more), as one file or a folder of files. Folders named like Author/Series/1 - Title {Narrator} are understood, and so are Calibre’s metadata.opf and cover.jpg. An eBook and its audiobook in the same folder become one book you can read and listen to. Where you’re up to is kept by MediaDesk, so it carries on from the same place on any device.'),
+      h('label', { class: 'field' }, h('span', {}, 'Books folder'), input),
+      h('label', { class: 'field' }, h('span', {}, 'Audiobooks folder'), audioInput),
+      h('p', { class: 'muted small' }, 'Audiobooks can also live in the books folder; a separate audiobooks folder is only needed if they’re kept elsewhere.'),
       status,
-      h('div', { class: 'btn-row' }, save, h('button', { class: 'btn', onclick: () => import('../wm.js').then((wm) => wm.openApp('ebooks')) }, h('span', { html: icon.external }), 'Open the eBook Reader'))));
+      h('div', { class: 'btn-row' }, save, h('button', { class: 'btn', onclick: () => import('../wm.js').then((wm) => wm.openApp('ebooks')) }, h('span', { html: icon.external }), 'Open Books'))));
+  // Match: where book details, covers and chapters are looked up.
+  const region = h('select', { class: 'input' }, AUDIBLE_REGIONS.map(([v, l]) => h('option', { value: v, selected: (eb.audibleRegion || 'us') === v }, l)));
+  const gkey = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: eb.hasGoogleKey ? 'Saved (leave blank to keep it)' : 'Optional' });
+  const saveMatch = h('button', { class: 'btn' }, h('span', { html: icon.check }), 'Save');
+  const clearKey = eb.hasGoogleKey ? h('button', { class: 'btn btn-ghost' }, 'Remove the key') : null;
+  container.append(section('Match',
+    h('p', { class: 'muted small' }, 'Match finds a book’s details, cover, series and (for audiobooks) narrator and chapters online, on Google Books, Open Library and Audible. Admins and parents can use it from a book’s page.'),
+    h('label', { class: 'field' }, h('span', {}, 'Audible store'), region),
+    h('label', { class: 'field' }, h('span', {}, 'Google Books API key'), gkey),
+    h('p', { class: 'muted small' }, 'Google Books works without a key but allows only a few searches a day; a free key from the Google Cloud console lifts that.'),
+    h('div', { class: 'btn-row' }, saveMatch, clearKey)));
+  const saveBooks = async (books, btn) => {
+    btn.disabled = true;
+    try { state.config = await portal.saveConfig({ books }); toast('Saved', { type: 'success', timeout: 1500 }); clear(container); renderEbooks(container); } catch (err) { toastError(err, 'Not saved'); btn.disabled = false; }
+  };
+  saveMatch.onclick = () => saveBooks({ audibleRegion: region.value, ...(gkey.value.trim() ? { googleKey: gkey.value.trim() } : {}) }, saveMatch);
+  if (clearKey) clearKey.onclick = () => saveBooks({ googleKey: '' }, clearKey);
   container.append(kindleSection(cfg));
   const toolsEl = h('div', {});
   container.append(section('Opening other formats', toolsEl));
   fetch('/portal/ebooks/library', { credentials: 'same-origin' }).then((r) => r.json()).then((lib) => {
     if (lib.error) status.textContent = lib.error;
-    else if (lib.configured) status.textContent = `${lib.books.length} book${lib.books.length === 1 ? '' : 's'} found${lib.writable === false ? ' (the folder is read-only, so books can’t be added from devices)' : ''}.`;
+    else if (lib.configured) {
+      const n = lib.books.length;
+      const audio = lib.books.filter((b) => b.audio).length;
+      status.textContent = `${n} book${n === 1 ? '' : 's'} found${audio ? `, ${audio} with audio` : ''}${lib.scanning ? ' (still reading audiobooks)' : ''}${lib.writable === false ? '. The books folder is read-only, so books can’t be added from devices' : ''}.`;
+    }
     const t = lib.tools || {};
     const row = (ok, name, what) => h('div', { style: { display: 'flex', gap: '10px', alignItems: 'flex-start', margin: '8px 0' } },
       h('span', { html: (ok ? icon.check : icon.x).replace('<svg', '<svg width="18" height="18"'), style: { color: ok ? 'var(--ok)' : 'var(--text-muted)', flex: 'none', width: '18px', height: '18px', marginTop: '1px' } }),
       h('span', {}, h('b', {}, name), ` — ${what}${ok ? '' : ' (not installed)'}`));
     clear(toolsEl,
-      h('p', { class: 'muted small' }, 'EPUB, PDF, Kindle MOBI/AZW, FB2, text and CBZ comics open as they are. Other formats are converted on the MediaDesk server, once each, by tools installed there:'),
+      h('p', { class: 'muted small' }, 'EPUB, PDF, Kindle MOBI/AZW, FB2, text and CBZ comics open as they are. Other formats, and audiobook details, use tools installed on the MediaDesk server:'),
+      row(t.ffprobe && t.ffmpeg, 'ffmpeg', 'audiobook lengths, chapters and covers; playing formats a browser can’t (WMA, some OGG/FLAC); the tools that make one M4B and write details into the files. Set it up under Settings → Files if it’s missing.'),
       row(t.sevenZip, '7-Zip', 'comic books in RAR, 7z and tar archives (CBR, CB7, CBT)'),
       row(t.calibre, 'Calibre', 'AZW3 (better than reading its MOBI copy), Word (DOCX), RTF, ODT and LIT books, converted to EPUB. Install Calibre on the server, or set EBOOK_CONVERT_PATH to its ebook-convert program, then press Check again.'),
       h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: async (e) => { e.currentTarget.disabled = true; try { state.config = await portal.saveConfig({ recheckTools: true }); } catch { /* shown below */ } clear(container); renderEbooks(container); } }, h('span', { html: icon.refresh }), 'Check again')));
@@ -787,11 +815,11 @@ function renderEbooks(container) {
   save.onclick = async () => {
     save.disabled = true;
     try {
-      state.config = await portal.saveConfig({ ebooksFolder: input.value.trim() });
-      toast('Books folder saved', { type: 'success', icon: appIcon.ebooks });
+      state.config = await portal.saveConfig({ ebooksFolder: input.value.trim(), audiobooksFolder: audioInput.value.trim() });
+      toast('Folders saved', { type: 'success', icon: appIcon.ebooks });
       clear(container);
       renderEbooks(container);
-    } catch (err) { toastError(err, 'Could not save the folder'); save.disabled = false; }
+    } catch (err) { toastError(err, 'Could not save the folders'); save.disabled = false; }
   };
 }
 

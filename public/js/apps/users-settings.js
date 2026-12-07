@@ -264,7 +264,7 @@ export async function renderUsers(container) {
   // Personal folders.
   const folder = input({ value: state.config?.usersFolder || '', placeholder: 'Default: the users folder next to MediaDesk’s settings' });
   container.append(section('Personal libraries',
-    h('p', { class: 'small muted' }, 'Everyone has a personal library in the eBook Reader and the Game Console, and “My files” in Files, alongside the shared ones. Each person’s are kept in a folder of their own here (Books, Games and Files inside it).'),
+    h('p', { class: 'small muted' }, 'Everyone has a personal library in Books and the Game Console, and “My files” in Files, alongside the shared ones. Each person’s are kept in a folder of their own here (Books, Games and Files inside it).'),
     field('Personal folders', folder),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn', disabled: data.mock, onclick: async () => { try { state.config = await api('/portal/config', { method: 'POST', body: { usersFolder: folder.value.trim() } }); toast('Saved', { type: 'success', timeout: 1500 }); } catch (err) { toastError(err); } } }, 'Save'))));
 }

@@ -668,7 +668,7 @@ class FileBrowser {
       e.dir ? { label: 'Open in new tab', icon: icon.plus, disabled: many, action: () => this.newTab(this.root, join(this.path, e.name)) } : null,
       !e.dir ? { label: 'Download', icon: icon.download, action: () => this.download() } : null,
       !e.dir && /\.(log|lo_|txt)$/i.test(e.name) ? { label: 'Open in Log Viewer', icon: appIcon.logs, disabled: many, action: () => openApp('logs', { root: this.root, path: join(this.path, e.name), key: `${this.root}:${join(this.path, e.name)}` }) } : null,
-      !e.dir && BOOK_NAME.test(e.name) ? { label: 'Read in eBook Reader', icon: appIcon.ebooks, disabled: many, action: () => openApp('ebooks', { root: this.root, path: join(this.path, e.name), name: e.name }) } : null,
+      !e.dir && BOOK_NAME.test(e.name) ? { label: 'Read in Books', icon: appIcon.ebooks, disabled: many, action: () => openApp('ebooks', { root: this.root, path: join(this.path, e.name), name: e.name }) } : null,
       !e.dir && BOOK_NAME.test(e.name) ? { label: 'Send to Kindle…', icon: KINDLE_ICON, disabled: many, action: () => this.sendToKindle(e) } : null,
       !e.dir && kindOf(e) !== 'text' ? { label: 'Open in Notes', icon: appIcon.notes, disabled: many, action: () => openApp('notes', { root: this.root, path: join(this.path, e.name) }) } : null,
       ...this.archiveItems(e, many),

@@ -164,6 +164,7 @@ function loadConfig() {
   }
   if (env.GAMES_DIR) cfg.gamesFolder = env.GAMES_DIR;
   if (env.EBOOKS_DIR) cfg.ebooksFolder = env.EBOOKS_DIR;
+  if (env.AUDIOBOOKS_DIR) cfg.audiobooksFolder = env.AUDIOBOOKS_DIR;
   if (env.EBOOK_CONVERT_PATH) cfg.ebookConvertPath = env.EBOOK_CONVERT_PATH;
   return cfg;
 }
@@ -213,7 +214,7 @@ function publicConfig(u = reqUser()) {
     media: { ...media.status(), ffmpegPath: config.ffmpegPath || '', libreOfficePath: config.libreOfficePath || '' },
     archive: { ...archive.status(), sevenZipPath: config.sevenZipPath || '' },
     games: { folder: MOCK ? '(demo games)' : config.gamesFolder || '' },
-    ebooks: { folder: MOCK ? '(demo books)' : config.ebooksFolder || '', mineList: true, kindle: u.role === 'admin' ? { ...kindlePublic(), email: kindleFor(u).email, emails: kindleFor(u).emails } : { email: kindleFor(u).email, emails: kindleFor(u).emails, smtp: { ready: Boolean(config.kindle?.smtp?.host) } }, personal: personalOn(u) },
+    ebooks: { folder: MOCK ? '(demo books)' : config.ebooksFolder || '', audiobooksFolder: MOCK ? '' : config.audiobooksFolder || '', mineList: true, canChange: MOCK || canUpdate(u), ...(u.role === 'admin' ? { audibleRegion: config.books?.audibleRegion || 'us', hasGoogleKey: Boolean(config.books?.googleKey) } : {}), kindle: u.role === 'admin' ? { ...kindlePublic(), email: kindleFor(u).email, emails: kindleFor(u).emails } : { email: kindleFor(u).email, emails: kindleFor(u).emails, smtp: { ready: Boolean(config.kindle?.smtp?.host) } }, personal: personalOn(u) },
   };
 }
 
@@ -565,6 +566,22 @@ async function updateConfig(req, res) {
     } else delete next.ebooksFolder;
     ebooks.invalidate();
   }
+  if (typeof body.audiobooksFolder === 'string') {
+    const folder = body.audiobooksFolder.trim();
+    if (folder) {
+      const { roots, errors } = await files.validateRoots([folder]);
+      if (errors.length) return sendJson(res, 400, { error: `Audiobooks folder: ${errors[0]}` });
+      next.audiobooksFolder = roots[0];
+    } else delete next.audiobooksFolder;
+    ebooks.invalidate();
+  }
+  // Books app: where Match looks things up.
+  if (body.books && typeof body.books === 'object') {
+    const b = { ...(next.books || {}) };
+    if (typeof body.books.audibleRegion === 'string' && /^[a-z]{2}$/.test(body.books.audibleRegion)) b.audibleRegion = body.books.audibleRegion;
+    if (typeof body.books.googleKey === 'string') { if (body.books.googleKey.trim()) b.googleKey = body.books.googleKey.trim().slice(0, 200); else delete b.googleKey; }
+    next.books = b;
+  }
   if (body.kindle && typeof body.kindle === 'object') {
     try { next.kindle = mergeKindle(next.kindle, body.kindle); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }); }
   }
@@ -833,6 +850,11 @@ const tripPlanner = createTrips({ dataDir: MOCK ? path.join(require('node:os').t
 const ebooks = createEbooks({
   dataDir: MOCK ? path.join(require('node:os').tmpdir(), 'mediadesk-demo-data') : path.dirname(CONFIG_PATH),
   getFolder: () => config.ebooksFolder || '',
+  // Audiobooks can live in a folder of their own; ffprobe reads them and ffmpeg converts them.
+  getAudioFolder: () => config.audiobooksFolder || '',
+  getFfmpeg: () => media.where(),
+  getMatchOptions: () => ({ key: config.books?.googleKey || undefined, region: config.books?.audibleRegion || 'us' }),
+  readerName: () => reqUser()?.name || reqUser()?.username || '',
   mock: MOCK,
   sample: MOCK ? require('./mock-ebooks').createSample() : null,
   // CBR / CB7 / CBT comics go through the Archive Expander's 7-Zip; AZW3, Word and the like through Calibre.
@@ -1115,7 +1137,7 @@ async function handle(req, res) {
   // Looking is for everyone with the app; changing the collection is for admins and parents.
   if (p.startsWith('/portal/roms/')) return roms.handle(req, res, url, { sendJson, readJson, canChange: MOCK || canUpdate(me) });
   if (p.startsWith('/portal/trips/')) return tripPlanner.handle(req, res, url, { sendJson, readJson });
-  if (p.startsWith('/portal/ebooks/')) return ebooks.handle(req, res, url, { sendJson, readJson, readBody });
+  if (p.startsWith('/portal/ebooks/')) return ebooks.handle(req, res, url, { sendJson, readJson, readBody, canChange: MOCK || canUpdate(me) });
   if (p.startsWith('/portal/archive/')) return archive.handle(req, res, url, { sendJson, readJson });
 
   const m = p.match(/^\/api\/(radarr|sonarr|nzbget|jellyfin|plex|pikvm)(?:\/(.*))?$/);

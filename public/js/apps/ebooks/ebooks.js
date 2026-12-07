@@ -10,9 +10,12 @@ import { appIcon } from '../../icons.js';
 import { openApp } from '../../wm.js';
 import { pickFile, fileUrl, filesEnabled } from '../../fileapi.js';
 import { Flipbook } from './flipbook.js';
-import { bookFor, formatOf, viewOf, ACCEPT, madeCover, markText } from './sources.js';
+import { bookFor, formatOf, viewOf, ACCEPT, markText } from './sources.js';
 import { kindleDialog, backupDialog } from './kindle.js';
-import { baseOf, uploadUrl, loadLibrary, destinations, setMine } from './library.js';
+import { baseOf, uploadUrl, loadLibrary, destinations, setMine, post } from './library.js';
+import { Shelf } from './shelf.js';
+import { AudioPlayer } from './player.js';
+import { buildScroll } from './scroll.js';
 
 // Android's file picker greys out files it has no type for (.azw3, .mobi…): there, show them all.
 const PICK_ACCEPT = /Android/i.test(navigator.userAgent) ? undefined : ACCEPT;
@@ -63,7 +66,6 @@ const api = async (path, opts = {}) => {
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
 };
-const FORMAT_LABEL = { epub: 'EPUB', pdf: 'PDF', cbz: 'Comic', cbr: 'Comic', cb7: 'Comic', cbt: 'Comic', mobi: 'Kindle', azw3: 'Kindle', fb2: 'FB2', txt: 'Text', rtf: 'RTF', docx: 'Word', odt: 'ODT', lit: 'LIT' };
 const KIND = (f) => (f === 'pdf' ? 'pdf' : ['cbz', 'cbr', 'cb7', 'cbt'].includes(f) ? 'comic' : 'book');
 const NEED_TEXT = { '7-Zip': 'This comic book is opened by 7-Zip on the MediaDesk server, which isn’t installed (see Settings → Files).', Calibre: 'This kind of book is converted by Calibre on the MediaDesk server, which isn’t installed. Install Calibre there (or set EBOOK_CONVERT_PATH) to read it.' };
 
@@ -104,7 +106,7 @@ function ask(title, text, buttons) {
 const isBookName = (name) => Boolean(formatOf(name));
 
 export const ebooksApp = {
-  id: 'ebooks', name: 'eBook Reader', icon: appIcon.ebooks, size: [1220, 820], description: 'Read EPUB books, PDFs and comics as a flipbook',
+  id: 'ebooks', name: 'Books', icon: appIcon.ebooks, size: [1260, 840], description: 'Your eBooks and audiobooks: read, listen, and keep your place',
   open(win, opts = {}) { addCss(); new EbookReader(win, opts); },
 };
 
@@ -112,111 +114,40 @@ class EbookReader {
   constructor(win, opts) {
     this.win = win;
     this.prefs = loadPrefs();
-    this.root = h('div', { class: 'ebk' });
+    this.main = h('div', { class: 'ebk-main' });
+    this.playerHost = h('div', { class: 'bkp', hidden: true });
+    this.root = h('div', { class: 'ebk' }, this.main, this.playerHost);
     clear(win.body, this.root);
+    this.shelf = new Shelf(this);
+    this.player = new AudioPlayer(this, this.playerHost);
     win.body.classList.add('ebk-window');
     this.filter = 'all';
     this.sort = 'title';
     this.q = '';
-    win.on('close', () => this.closeBook());
+    win.on('close', () => { this.closeBook(); this.player.destroy(); });
     win.on('reopen', (o) => { if (o && (o.id || o.path)) this.openFrom(o); });
     if (opts.id || opts.path) this.openFrom(opts); else this.showLibrary();
   }
 
   // --- Library ------------------------------------------------------------------------------
 
-  async showLibrary() {
+  // The library (Home, Library, Series… and each book's page): see shelf.js.
+  async showLibrary(reload = false) {
     this.closeBook();
-    this.win.setTitle('eBook Reader');
-    const head = h('div', { class: 'ebk-libhead' });
-    const body = h('div', { class: 'ebk-libbody' }, h('div', { class: 'ebk-loading-inline' }, h('div', { class: 'spinner' }), 'Opening the library…'));
-    const libEl = h('div', { class: 'ebk-lib' }, head, body);
-    // Drop books here: added to the library (or, without a books folder, one is opened to read).
-    let depth = 0;
-    libEl.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { depth++; libEl.classList.add('dropping'); } });
-    libEl.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; libEl.classList.remove('dropping'); } });
-    libEl.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
-    libEl.addEventListener('drop', (e) => {
-      depth = 0;
-      libEl.classList.remove('dropping');
-      const files = [...(e.dataTransfer?.files || [])];
-      if (!files.length) return;
-      e.preventDefault();
-      if (this.lib?.configured && this.lib.writable) this.addBooks(files);
-      else this.openLocal(files[0]);
-    });
-    clear(this.root, libEl);
-    let lib;
-    try { lib = await loadLibrary(api); } catch (err) { clear(body, this.empty('😕', `The library couldn’t be opened: ${err.message}`)); return; }
-    this.lib = lib;
-    const search = h('input', { class: 'input ebk-search', type: 'search', placeholder: 'Search titles and authors', value: this.q });
-    const seg = h('div', { class: 'ebk-seg' }, [['all', 'All'], ['mine', '♥ Mine'], ['epub', 'Books'], ['pdf', 'PDFs'], ['cbz', 'Comics']].map(([id, label]) => h('button', { class: this.filter === id ? 'on' : '', onclick: () => { this.filter = id; drawShelf(); for (const b of seg.children) b.classList.toggle('on', b.textContent === label); } }, label)));
-    const sort = h('select', { class: 'input ebk-sort', onchange: (e) => { this.sort = e.target.value; drawShelf(); } },
-      [['title', 'Title'], ['author', 'Author'], ['recent', 'Recently read'], ['added', 'Recently added']].map(([v, l]) => h('option', { value: v, selected: this.sort === v }, l)));
-    const openBtn = h('button', { class: 'btn', onclick: (e) => this.openMenu(e.currentTarget) }, h('span', { html: I.open }), 'Open a book');
-    clear(head, h('div', { class: 'ebk-libtitle' }, h('span', { class: 'ebk-libicon', html: appIcon.ebooks }), h('h2', {}, 'Library'), h('span', { class: 'muted small' }, lib.configured ? `${lib.books.length} book${lib.books.length === 1 ? '' : 's'}` : '')),
-      h('div', { class: 'ebk-libtools' }, search, seg, sort, openBtn,
-        lib.configured ? h('button', { class: 'btn', onclick: (e) => this.kindleMenu(e.currentTarget) }, '📲 Kindle') : null,
-        h('button', { class: 'btn btn-icon', title: 'Look for new books', 'aria-label': 'Refresh', html: I.refresh, onclick: async () => { await loadLibrary(api, true).catch(() => {}); this.showLibrary(); } }),
-        h('button', { class: 'btn btn-icon', title: 'Books folder (Settings)', 'aria-label': 'Settings', html: I.settings, onclick: () => openApp('settings', { tab: 'ebooks' }) })));
-    const reading = lib.reading || {};
-    const shelf = h('div', { class: 'ebk-shelf' });
-    const cont = h('div', {});
-    const drawShelf = () => {
-      const q = this.q.toLowerCase();
-      const want = { epub: 'book', pdf: 'pdf', cbz: 'comic' }[this.filter];
-      let books = lib.books.filter((b) => (this.filter === 'all' || (this.filter === 'mine' ? b.mine : KIND(b.format) === want)) && (!q || `${b.title} ${b.author} ${b.path}`.toLowerCase().includes(q)));
-      const at = (b) => reading[b.id]?.at || 0;
-      books = books.sort({
-        title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
-        author: (a, b) => (a.author || '~').localeCompare(b.author || '~') || a.title.localeCompare(b.title),
-        recent: (a, b) => at(b) - at(a) || a.title.localeCompare(b.title),
-        added: (a, b) => b.modified - a.modified,
-      }[this.sort]);
-      clear(shelf, books.length ? books.map((b) => this.bookCard(b, reading[b.id])) : h('div', { class: 'ebk-shelf-empty' }, lib.books.length ? 'No books match.' : ''));
-    };
-    search.addEventListener('input', () => { this.q = search.value; drawShelf(); });
-    // Continue reading: books started and not finished, newest first (library and Files).
-    const started = Object.entries(reading).filter(([, s]) => s.progress > 0 && s.progress < 0.985 && !s.finished).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).slice(0, 8)
-      .map(([key, s]) => ({ key, s, book: lib.books.find((x) => x.id === key) })).filter((x) => x.book || (x.key.startsWith('f:') && filesEnabled()));
-    if (started.length) {
-      clear(cont, h('div', { class: 'ebk-cont' }, h('h3', {}, 'Continue reading'),
-        h('div', { class: 'ebk-cont-row' }, started.map(({ key, s, book }) => h('button', { class: 'ebk-cont-item', onclick: () => (book ? this.openFrom({ id: book.id }) : this.openFrom(fromKey(key))) },
-          h('div', { class: 'ebk-cont-cover' }, book ? this.coverEl(book) : madeCover(s.title, s.author, false)),
-          h('div', { class: 'ebk-cont-info' }, h('b', {}, book?.title || s.title || 'Book'), h('span', { class: 'muted small' }, book?.author || s.author || ''),
-            h('div', { class: 'ebk-progress' }, h('i', { style: { width: `${Math.round(s.progress * 100)}%` } })),
-            h('span', { class: 'muted small' }, `${Math.round(s.progress * 100)}% · ${ago(s.at)}`)))))));
-    }
-    if (!lib.configured) {
-      clear(body, cont, this.empty('📚', 'Choose the folder with your books in Settings → eBook Reader. EPUB books, PDFs and comic books (.cbz) in it show up here.',
-        h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-primary', onclick: () => openApp('settings', { tab: 'ebooks' }) }, 'Choose a books folder'), openBtn.cloneNode(true))));
-      body.querySelector('.btn-row .btn:last-child')?.addEventListener('click', (e) => this.openMenu(e.currentTarget));
-      return;
-    }
-    this.pickBanner = h('div', { class: 'notice ebk-notice ebk-pick', hidden: !this.pickKindle }, '📲 Tap a book to send it to Kindle. ', h('button', { class: 'btn btn-sm', onclick: () => this.setPick(false) }, 'Done'));
-    clear(body, this.pickBanner, lib.mock ? h('div', { class: 'notice ebk-notice' }, 'Demo mode: these are small books MediaDesk makes itself.') : null, lib.error ? h('div', { class: 'notice' }, lib.error) : null, cont,
-      lib.books.length ? h('h3', { class: 'ebk-shelf-title' }, 'Bookshelf') : this.empty('📚', 'There are no EPUB books, PDFs or comic books in the books folder yet.'), shelf);
-    drawShelf();
-    this.makePdfCovers(lib.books.filter((b) => b.format === 'pdf' && !b.cover));
+    this.win.setTitle('Books');
+    await this.shelf.show(reload);
   }
+  // A book's page, from the player or elsewhere.
+  async openBook(id) {
+    if (this.book || !this.main.contains(this.shelf.frame)) await this.showLibrary();
+    this.shelf.go({ name: 'book', id });
+  }
+  // Listen to an audiobook (the player bar stays while you browse and read).
+  listen(b, opts = {}) { if (b?.audio) this.player.play(b, opts); }
+  fromKey(key) { return fromKey(key); }
+  progressChanged() { if (!this.book && this.main.contains(this.shelf.frame)) this.shelf.draw(); }
 
   empty(emoji, text, extra = null) { return h('div', { class: 'ebk-empty' }, h('div', { class: 'ebk-empty-emoji' }, emoji), h('p', {}, text), extra); }
-
-  coverEl(b) {
-    if (b.cover) return h('img', { class: 'ebk-coverimg', src: `/portal/ebooks/${baseOf(b)}cover/${b.id}?v=${Math.floor(b.modified)}`, alt: '', loading: 'lazy', draggable: 'false', onerror: (e) => e.target.replaceWith(madeCover(b.title, b.author, false)) });
-    return madeCover(b.title, b.author, false);
-  }
-
-  bookCard(b, s) {
-    const pct = s?.progress ? Math.round(s.progress * 100) : 0;
-    return h('button', { class: 'ebk-book', title: `${b.title}${b.author ? ` — ${b.author}` : ''}`, onclick: () => (this.pickKindle ? kindleDialog(this, b) : this.openFrom({ id: b.id })), oncontextmenu: (e) => { e.preventDefault(); this.bookMenu(b, e.clientX, e.clientY); } },
-      h('div', { class: 'ebk-book-cover', dataset: { id: b.id } }, this.coverEl(b),
-        h('span', { class: `ebk-badge ${KIND(b.format)} f-${b.format}` }, FORMAT_LABEL[b.format] || b.format.toUpperCase()),
-        b.mine ? h('span', { class: 'ebk-mine', title: 'On your Mine list' }, '♥') : null,
-        pct ? h('div', { class: 'ebk-book-progress' }, h('i', { style: { width: `${pct}%` } })) : null,
-        s?.finished || pct >= 99 ? h('span', { class: 'ebk-done' }, '✓') : null),
-      h('div', { class: 'ebk-book-label' }, h('b', {}, b.title), b.author ? h('span', {}, b.author) : null));
-  }
 
   // PDFs have no cover inside them: draw the first page once and keep it on the server.
   async makePdfCovers(list) {
@@ -248,15 +179,13 @@ class EbookReader {
     try {
       await setMine(api, this.lib, b, !b.mine);
       toast(b.mine ? 'Added to Mine' : 'Removed from Mine', { body: b.title, timeout: 1600 });
-      if (!this.book) this.showLibrary();
+      if (!this.book) this.shelf.draw();
       if (this.mineBtn) this.mineBtn.classList.toggle('on', b.mine);
     } catch (err) { toastError(err); }
   }
   setPick(on) {
     this.pickKindle = on;
-    if (this.pickBanner) this.pickBanner.hidden = !on;
-    this.root.querySelector('.ebk-shelf')?.classList.toggle('picking', on);
-    if (on) this.pickBanner?.scrollIntoView({ block: 'nearest' });
+    if (!this.book) { if (on) this.shelf.go({ name: 'library' }); else this.shelf.draw(); }
   }
   // A book's menu (right-click, or press and hold on a touch screen).
   bookMenu(b, x, y) {
@@ -320,7 +249,7 @@ class EbookReader {
     } else {
       const name = o.name || o.path.split('/').pop();
       const format = formatOf(name);
-      if (!format) { toast('That isn’t a kind of book the eBook Reader opens', { type: 'error' }); return; }
+      if (!format) { toast('That isn’t a kind of book Books opens', { type: 'error' }); return; }
       const v = viewOf(format, tools);
       if (!v.view) { toast('This book can’t be opened yet', { type: 'error', body: NEED_TEXT[v.need] || '' }); return; }
       const url = v.as ? `/portal/ebooks/shared?${new URLSearchParams({ root: o.root, path: o.path, as: v.as })}` : fileUrl(o.root, o.path, true);
@@ -334,7 +263,7 @@ class EbookReader {
   async openLocal(file) {
     const lib = this.lib;
     const format = formatOf(file.name);
-    if (!format) { toast('That isn’t a kind of book the eBook Reader opens', { type: 'error', body: 'EPUB, PDF, Kindle (MOBI, AZW, AZW3), FB2, text and comic books (CBZ, CBR, CB7, CBT) open here; Word, RTF, ODT and LIT need Calibre on the server.' }); return; }
+    if (!format) { toast('That isn’t a kind of book Books opens', { type: 'error', body: 'EPUB, PDF, Kindle (MOBI, AZW, AZW3), FB2, text and comic books (CBZ, CBR, CB7, CBT) open here; Word, RTF, ODT and LIT need Calibre on the server.' }); return; }
     const v = viewOf(format, lib?.tools || {});
     if (!v.view) { toast('This book can’t be opened yet', { type: 'error', body: NEED_TEXT[v.need] || '' }); return; }
     const canKeep = Boolean(lib?.configured && lib.writable);
@@ -361,7 +290,7 @@ class EbookReader {
   // Add books to the library (uploaded into the books folder).
   async addBooks(files, { open = false, folder = null } = {}) {
     const lib = this.lib;
-    if (!lib?.configured) { toast('Choose a books folder first', { body: 'In Settings → eBook Reader', type: 'error', action: { label: 'Settings', onClick: () => openApp('settings', { tab: 'ebooks' }) } }); return null; }
+    if (!lib?.configured) { toast('Choose a books folder first', { body: 'In Settings → Books', type: 'error', action: { label: 'Settings', onClick: () => openApp('settings', { tab: 'ebooks' }) } }); return null; }
     let last = null;
     for (const file of files) {
       const format = formatOf(file.name);
@@ -438,7 +367,7 @@ class EbookReader {
     const bar = h('div', { class: 'ebk-loadbar' }, h('i'));
     const loading = h('div', { class: 'ebk-loading' }, h('div', { class: 'ebk-loading-book', html: appIcon.ebooks }), h('div', {}, `Opening ${src.title}…`), bar);
     this.reader = h('div', { class: `ebk-reader backdrop-${this.prefs.backdrop} paper-${this.prefs.paper}` }, loading);
-    clear(this.root, this.reader);
+    clear(this.main, this.reader);
     const book = bookFor(src);
     this.book = book;
     let state = null;
@@ -454,9 +383,23 @@ class EbookReader {
     this.state = state || { bookmarks: [] };
     this.state.bookmarks ||= [];
     this.buildReader();
+    // Reading time for Stats: counted while the book is open, on screen, and pages are turning.
+    this.lastActive = Date.now();
+    this.readSecs = 0;
+    clearInterval(this.readTimer);
+    this.readTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - this.lastActive < 3 * 60e3) this.readSecs += 15;
+      if (this.readSecs >= 60) this.reportReading();
+    }, 15e3);
   }
 
   buildReader() {
+    this.scrollCleanup?.();
+    clearInterval(this.auto);
+    this.auto = null;
+    if (this.fb) { this.fb.destroy(); this.fb = null; this.laidOut = false; }
+    if (this.keys) { window.removeEventListener('keydown', this.keys); this.keys = null; }
+    if (this.prefs.layout === 'scroll') { buildScroll(this); return; }
     const book = this.book;
     const src = this.src;
     this.win.setTitle(`${book.title}${book.author ? ` — ${book.author}` : ''}`);
@@ -560,6 +503,7 @@ class EbookReader {
 
   changed(page) {
     if (!this.book || !this.fb) return;
+    this.lastActive = Date.now();
     this.whereEl.textContent = this.pageText(page);
     this.slider.value = String(page);
     const [l, r] = this.fb.pagesAt(this.fb.spread);
@@ -746,8 +690,9 @@ class EbookReader {
     const apply = (patch, relayout = true) => {
       Object.assign(p, patch);
       savePrefs(p);
-      this.reader.className = `ebk-reader backdrop-${p.backdrop} paper-${p.paper}${this.reader.classList.contains('side-open') ? ' side-open' : ''}`;
-      if (relayout && book.reflows && this.size) {
+      this.reader.className = `ebk-reader backdrop-${p.backdrop} paper-${p.paper}${this.restyleScroll ? ' ebk-scrollmode' : ''}${this.reader.classList.contains('side-open') ? ' side-open' : ''}`;
+      if (relayout && this.restyleScroll) this.restyleScroll();
+      else if (relayout && book.reflows && this.size && this.fb) {
         const anchorPos = book.anchorOf(this.fb.page);
         const count = book.paginate(this.size, p);
         this.fb.reset(count, book.pageOfAnchor(anchorPos) ?? 0);
@@ -757,7 +702,17 @@ class EbookReader {
     };
     const seg = (items, cur, fn) => h('div', { class: 'ebk-seg small' }, items.map(([v, l]) => h('button', { class: cur === v ? 'on' : '', onclick: () => fn(v) }, l)));
     const pop = h('div', { class: 'ebk-pop' });
+    const setLayout = (v) => {
+      if ((p.layout || 'flip') === v) return;
+      if (this.fb) this.saveState();
+      else this.scrollCleanup?.();
+      Object.assign(p, { layout: v });
+      savePrefs(p);
+      pop.remove();
+      this.buildReader();
+    };
     const draw = () => clear(pop,
+      h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Layout'), seg([['flip', 'Pages'], ['scroll', 'Scrolling']], p.layout || 'flip', setLayout)),
       book.reflows ? [
         h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Text size'), h('div', { class: 'ebk-size' },
           h('button', { onclick: () => apply({ size: Math.max(12, p.size - 1) }) }, 'A−'), h('b', {}, `${p.size}`), h('button', { onclick: () => apply({ size: Math.min(32, p.size + 1) }) }, 'A+'))),
@@ -766,7 +721,7 @@ class EbookReader {
         h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Page'), seg([['white', 'White'], ['sepia', 'Sepia'], ['night', 'Night']], p.paper, (v) => apply({ paper: v }, false))),
       ] : null,
       h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Background'), seg([['dark', 'Dark'], ['wood', 'Wood'], ['light', 'Light']], p.backdrop, (v) => apply({ backdrop: v }, false))),
-      h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Auto-flip'), seg([[3, '3s'], [6, '6s'], [10, '10s']], p.autoSeconds, (v) => { apply({ autoSeconds: v }, false); if (this.auto) { this.toggleAuto(); this.toggleAuto(); } })));
+      this.fb ? h('div', { class: 'ebk-pop-row' }, h('span', {}, 'Auto-flip'), seg([[3, '3s'], [6, '6s'], [10, '10s']], p.autoSeconds, (v) => { apply({ autoSeconds: v }, false); if (this.auto) { this.toggleAuto(); this.toggleAuto(); } })) : null);
     draw();
     const r = anchor.getBoundingClientRect();
     Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left + r.width / 2 - 150, innerWidth - 310))}px`, bottom: `${innerHeight - r.top + 10}px` });
@@ -775,8 +730,16 @@ class EbookReader {
     setTimeout(() => document.addEventListener('pointerdown', away, true));
   }
 
+  reportReading() {
+    const id = this.src?.key;
+    if (this.readSecs > 0 && /^[0-9a-f]{16}$/.test(id || '')) post('session', { id, kind: 'read', seconds: this.readSecs }).catch(() => {});
+    this.readSecs = 0;
+  }
   closeBook() {
+    clearInterval(this.readTimer);
+    this.reportReading();
     if (this.fb) { this.saveState(); this.fb.destroy(); }
+    this.scrollCleanup?.();
     try { this.book?.destroy?.(); } catch { /* already closed */ }
     clearInterval(this.auto);
     this.auto = null;
@@ -793,14 +756,6 @@ class EbookReader {
 function fromKey(key) {
   const m = /^f:([^:]+):(.*)$/.exec(key);
   return m ? { root: m[1], path: m[2] } : null;
-}
-function ago(t) {
-  if (!t) return '';
-  const d = (Date.now() - t) / 60000;
-  if (d < 2) return 'just now';
-  if (d < 60) return `${Math.round(d)} min ago`;
-  if (d < 60 * 24) return `${Math.round(d / 60)} h ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 export { isBookName };
