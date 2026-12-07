@@ -27,6 +27,7 @@ import { paintProApp } from './apps/paintpro.js';
 import { familyApp } from './apps/family/family.js';
 import { pikvmApp } from './apps/pikvm.js';
 import { ebooksApp } from './apps/ebooks/ebooks.js';
+import { bookManagerApp } from './apps/bookmanager/bookmanager.js';
 import { tripsApp } from './apps/trips/trips.js';
 import { mapsApp } from './apps/maps.js';
 
@@ -42,7 +43,7 @@ const session = window.mediadeskSession || {};
 const allowed = new Set(session.user?.allowed || []);
 const mayUse = (app) => !session.user || allowed.has(app.id);
 state.me = session.user || null;
-[dashboardApp, makeArrApp('radarr'), makeArrApp('sonarr'), nzbgetApp, jellyfinApp, plexApp, plexViewerApp, pikvmApp, consoleApp, romsApp, musicApp, filesApp, notesApp, logViewerApp, archiveApp, convertApp, paintApp, paintProApp, familyApp, ebooksApp, tripsApp, mapsApp, previewApp, calculatorApp, settingsApp, webviewApp,
+[dashboardApp, makeArrApp('radarr'), makeArrApp('sonarr'), nzbgetApp, jellyfinApp, plexApp, plexViewerApp, pikvmApp, consoleApp, romsApp, musicApp, filesApp, notesApp, logViewerApp, archiveApp, convertApp, paintApp, paintProApp, familyApp, ebooksApp, bookManagerApp, tripsApp, mapsApp, previewApp, calculatorApp, settingsApp, webviewApp,
   { id: 'launcher', name: 'Search', icon: '', open() {} }].filter(mayUse).forEach(registerApp);
 
 // Admins and parents hear about updates published on GitHub (Settings → About applies them).

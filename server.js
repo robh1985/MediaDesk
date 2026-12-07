@@ -29,6 +29,7 @@ const { createMaps } = require('./maps');
 const { createSports } = require('./sports');
 const { createUpdater } = require('./updater');
 const { createRoms } = require('./roms');
+const { createBookManager } = require('./bookmanager');
 
 const ROOT = __dirname;
 
@@ -867,6 +868,15 @@ const ebooks = createEbooks({
   // Reading places and bookmarks are each person's own (the first admin keeps the ones from before accounts).
   readerKey: () => { const u = reqUser(); return personalOn(u) && u.id !== users.ownerId() ? u.id : null; },
 });
+// Book Manager: converting (KCC for comics, Calibre for other books) and editing, as background jobs.
+const bookManager = createBookManager({
+  dataDir: DATA_DIR, mock: MOCK, ebooks,
+  getSevenZip: () => archive.status().path,
+  getUser: () => { const u = reqUser(); return { id: personalOn(u) ? u.id : 'owner', name: u.name || u.username || '', admin: u.role === 'admin' }; },
+  resolveShared: (root, rel) => files.resolveInShared(filesConfigFor(reqUser()), Number(root), rel),
+  filesEnabled: () => filesStatus(reqUser()).enabled,
+  getLibraryFolder: () => (MOCK ? '' : config.ebooksFolder || ''),
+});
 // Books people had in a personal Books folder (before Mine became a list) move into the shared
 // library, onto their Mine list. The eBook Reader has one library everyone shares.
 async function adoptPersonalBooks(u) {
@@ -956,7 +966,7 @@ const FILE_APPS = ['files', 'music', 'notes', 'paint', 'paintpro', 'logs', 'arch
 const FILE_WRITERS = ['files', 'notes', 'paint', 'paintpro', 'archive'];
 const ROUTE_APPS = [
   ['/api/radarr/', ['radarr']], ['/api/sonarr/', ['sonarr']], ['/api/nzbget', ['nzbget']], ['/api/jellyfin/', ['jellyfin', 'music']],
-  ['/api/plex/', ['plex', 'plexviewer']], ['/api/pikvm/', ['pikvm']], ['/portal/games/', ['console']], ['/portal/roms/', ['roms']], ['/portal/trips/', ['trips']], ['/portal/maps/', ['maps']],
+  ['/api/plex/', ['plex', 'plexviewer']], ['/api/pikvm/', ['pikvm']], ['/portal/games/', ['console']], ['/portal/roms/', ['roms']], ['/portal/bookmanager/', ['bookmanager']], ['/portal/trips/', ['trips']], ['/portal/maps/', ['maps']],
   ['/portal/ebooks/', ['ebooks', 'files']], ['/portal/archive/', ['archive', 'files']], ['/portal/files/', FILE_APPS],
 ];
 const appsFor = (p) => ROUTE_APPS.find(([prefix]) => p.startsWith(prefix))?.[1] || null;
@@ -1137,6 +1147,7 @@ async function handle(req, res) {
   // Looking is for everyone with the app; changing the collection is for admins and parents.
   if (p.startsWith('/portal/roms/')) return roms.handle(req, res, url, { sendJson, readJson, canChange: MOCK || canUpdate(me) });
   if (p.startsWith('/portal/trips/')) return tripPlanner.handle(req, res, url, { sendJson, readJson });
+  if (p.startsWith('/portal/bookmanager/')) return bookManager.handle(req, res, url, { sendJson, readJson, canChange: MOCK || canUpdate(me) });
   if (p.startsWith('/portal/ebooks/')) return ebooks.handle(req, res, url, { sendJson, readJson, readBody, canChange: MOCK || canUpdate(me) });
   if (p.startsWith('/portal/archive/')) return archive.handle(req, res, url, { sendJson, readJson });
 

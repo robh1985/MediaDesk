@@ -687,8 +687,7 @@ function createEbooks({ dataDir, getFolder, getAudioFolder = () => '', getFfmpeg
     return out;
   }
   const devicesOf = (k) => (k.smtp?.host ? (k.emails?.length ? k.emails : k.email ? [{ name: 'Kindle', email: k.email }] : []) : []);
-  async function emailBook(book, abs, wanted = []) {
-    const k = getKindle();
+  async function emailBook(book, abs, wanted = [], k = getKindle()) {
     const to = recipients(k, wanted);
     const copy = await kindleCopy(book, abs, 'email');
     const size = (await fsp.stat(copy.file)).size;
@@ -1460,7 +1459,18 @@ function createEbooks({ dataDir, getFolder, getAudioFolder = () => '', getFfmpeg
     return addMine(rels.map((r) => lib.books.find((b) => b.path === r)?.id).filter(Boolean));
   }
 
-  return { handle, invalidate: () => { cache.at = 0; }, library, detectCalibre, adopt };
+  // For Book Manager: a library book's file, Calibre's ebook-convert, and Send to Kindle for any file.
+  // kindle: the person's Send-to-Kindle settings, when sending for them outside a request (a finished job).
+  async function emailFile(abs, { name, title = '', author = '' } = {}, to = [], kindle = getKindle()) {
+    const st = await fsp.stat(abs);
+    const id = crypto.createHash('sha1').update(`file:${abs}:${st.size}:${Math.floor(st.mtimeMs)}`).digest('hex').slice(0, 16);
+    const format = formatOfName(name || abs);
+    if (!format) throw new BookError(415, 'Send to Kindle takes EPUB, PDF, Word, RTF and text (and books MediaDesk can convert to them)');
+    return emailBook({ id, path: name || path.basename(abs), format, title, author }, abs, to, kindle);
+  }
+  const calibrePath = async () => calibre || detectCalibre();
+
+  return { handle, invalidate: () => { cache.at = 0; }, library, detectCalibre, adopt, bookFile, emailFile, calibrePath, folder, kindleDevices: () => devicesOf(getKindle()), kindleSettings: () => getKindle(), BookError };
 }
 
-module.exports = { createEbooks, zipEntries, zipRead, epubMeta, cbzMeta, mobiMeta, fb2Meta, writeStoredZip, FORMATS };
+module.exports = { createEbooks, zipEntries, zipRead, epubMeta, cbzMeta, mobiMeta, fb2Meta, writeStoredZip, FORMATS, naturalSort, isImageName, IMAGE_TYPES };

@@ -5,6 +5,7 @@
 
 import { h, clear, formatBytes } from '../../ui.js';
 import { kindleDialog } from './kindle.js';
+import { openApp, getApp } from '../../wm.js';
 import { api, progressOf, fmtTime, seriesLabel, plural, coverUrl } from './library.js';
 import { madeCover } from './sources.js';
 import { editDialog, collectionPicker } from './edit.js';
@@ -41,6 +42,8 @@ export async function bookPage(shelf, id) {
     full.format !== 'audio' ? h('a', { class: 'btn', href: `/portal/ebooks/file/${full.id}`, download: full.path.split('/').pop() }, '⤓ Download') : null,
     can ? h('button', { class: 'btn', onclick: () => editDialog(shelf, full, 'details') }, '✎ Edit') : null,
     can ? h('button', { class: 'btn', onclick: () => editDialog(shelf, full, 'match') }, '🔍 Match') : null,
+    full.format !== 'audio' && getApp('bookmanager') ? h('button', { class: 'btn', title: 'Convert this book in Book Manager', onclick: () => openApp('bookmanager', { bookId: full.id }) }, '⇄ Convert') : null,
+    full.format !== 'audio' && getApp('bookmanager') && ['cbz', 'cbr', 'cb7', 'cbt'].includes(full.format) ? h('button', { class: 'btn', title: 'Reorder, rotate and split pages in Book Manager', onclick: () => openApp('bookmanager', { bookId: full.id, mode: 'pages' }) }, '▦ Edit pages') : null,
     pr.started || pr.finished ? h('button', { class: 'btn btn-ghost', onclick: async () => { await shelf.setFinished([full.id], false, { reset: true }); shelf.draw(); } }, 'Start again') : null,
   ];
 
