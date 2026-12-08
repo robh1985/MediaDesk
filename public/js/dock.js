@@ -27,21 +27,40 @@ export function startDock(h0) {
   render();
 }
 
-function renderDock() {
+// The dock is only rebuilt when what it shows changes. Rebuilding it on every tap (focusing a
+// window re-renders the dock) made iPhone and iPad Safari treat each tap as one that revealed new
+// buttons, like a hover menu, so they swallowed the click and nothing opened.
+let shown = '';
+
+function renderDock(force = false) {
   const d = layout().dock;
   const phone = isPhone();
-  dockEl.className = `dock-${phone ? 'bottom' : d.position}${d.autohide && !phone ? ' autohide' : ''}${d.indicators ? '' : ' no-indicators'}${d.magnify && !phone ? ' magnify' : ''}`;
-  if (!dockEl.classList.contains('autohide')) dockEl.classList.remove('away');
-  else if (!dockEl.matches(':hover') && !dockEl.dataset.busy) dockEl.classList.add('away');
-  dockEl.style.setProperty('--dock-size', `${phone ? 36 : d.size}px`);
+  const className = `dock-${phone ? 'bottom' : d.position}${d.autohide && !phone ? ' autohide' : ''}${d.indicators ? '' : ' no-indicators'}${d.magnify && !phone ? ' magnify' : ''}`;
   const running = new Set(openWindows().map((w) => w.appId));
   const focused = focusedWindow()?.appId;
   const pinned = d.apps.filter((id) => getApp(id) && !PLACEABLE_EXCLUDE.has(id));
   const extra = d.showOpen ? [...running].filter((id) => !pinned.includes(id) && id !== 'launcher' && getApp(id)) : [];
+  const open = d.onlyOpen ? [...running].filter((id) => id !== 'launcher' && id !== 'settings' && getApp(id)) : [];
+  const webviews = openWindows().filter((w) => w.appId === 'webview').length;
+  const ids = ['launcher', ...pinned, ...extra, ...open, 'settings'];
+  const key = JSON.stringify([className, phone ? 36 : d.size, d.onlyOpen, d.onlyOpen ? open : [pinned, extra], webviews, ids.map((id) => live.unread[id] || 0)]);
+  if (!force && key === shown && inner?.isConnected && !dockEl.dataset.busy) {
+    // Same items: only the open and focused marks can have changed.
+    for (const el of inner.querySelectorAll('.dock-item')) {
+      const id = el.dataset.app;
+      if (el.classList.contains('running') !== running.has(id)) el.classList.toggle('running', running.has(id));
+      if (el.classList.contains('focused') !== (focused === id)) el.classList.toggle('focused', focused === id);
+    }
+    return;
+  }
+  shown = key;
+  dockEl.className = className;
+  if (!dockEl.classList.contains('autohide')) dockEl.classList.remove('away');
+  else if (!dockEl.matches(':hover') && !dockEl.dataset.busy) dockEl.classList.add('away');
+  dockEl.style.setProperty('--dock-size', `${phone ? 36 : d.size}px`);
   const item = (id, opts = {}) => {
     const app = getApp(id);
     const n = live.unread[id] || 0;
-    const webviews = id === 'webview' ? openWindows().filter((w) => w.appId === 'webview').length : 0;
     const el = h('button', {
       class: `dock-item ${running.has(id) ? 'running' : ''} ${focused === id ? 'focused' : ''}`,
       dataset: { app: id, ...(opts.pinned ? { pinned: '1' } : {}) }, 'aria-label': app.name,
@@ -49,7 +68,7 @@ function renderDock() {
       oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); appMenu(e, id); },
     },
     h('span', { class: 'dock-icon', html: opts.icon || app.icon }),
-    h('span', { class: 'dock-label' }, opts.label || (webviews ? `Web UI (${webviews})` : app.name)),
+    h('span', { class: 'dock-label' }, opts.label || (id === 'webview' && webviews ? `Web UI (${webviews})` : app.name)),
     n ? h('span', { class: 'dock-badge', 'aria-label': `${n} unread` }, n > 99 ? '99+' : n) : null);
     if (id !== 'launcher' && !d.onlyOpen) makeDraggable(el, id);
     return el;
@@ -57,7 +76,6 @@ function renderDock() {
   const launcher = item('launcher', { icon: `<span class="launcher-glyph">${icon.grid}</span>`, label: 'Search & apps', onclick: hooks.openLauncher });
   if (d.onlyOpen) {
     // Search & apps, whatever is open (in the order it was opened), then Settings.
-    const open = [...running].filter((id) => id !== 'launcher' && id !== 'settings' && getApp(id));
     inner = h('div', { class: 'dock-inner glass' }, launcher, h('div', { class: 'dock-sep' }),
       open.map((id) => item(id)), open.length ? h('div', { class: 'dock-sep' }) : null, item('settings'));
   } else {
@@ -147,7 +165,7 @@ function makeDraggable(el, id) {
       delete dockEl.dataset.busy;
       const g = ghost;
       ghost = null;
-      if (cancelled) { g.remove(); renderDock(); return; }
+      if (cancelled) { g.remove(); renderDock(true); return; }
       if (away) {
         // Poof.
         g.classList.add('dock-poof');
@@ -159,6 +177,7 @@ function makeDraggable(el, id) {
       g.remove();
       const order = [...inner.querySelectorAll('.dock-item[data-pinned]')].map((x) => x.dataset.app);
       updateDock({ apps: order });
+      renderDock(true);
     },
   });
 }

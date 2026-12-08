@@ -170,9 +170,12 @@ export function openApp(appId, opts = {}) {
 
 export function focus(w) {
   if (!w) return;
-  for (const other of windows.values()) other.el.classList.toggle('focused', other === w);
+  // Every tap in a window lands here. When it's already the focused window on top, change nothing:
+  // redrawing the dock and menu bar during a tap makes iOS Safari drop the tap.
+  const already = w.el.classList.contains('focused') && Number(w.el.style.zIndex) === zTop && !w.minimized;
+  for (const other of windows.values()) if (other.el.classList.contains('focused') !== (other === w)) other.el.classList.toggle('focused', other === w);
   if (Number(w.el.style.zIndex) !== zTop) w.el.style.zIndex = ++zTop;
-  emit();
+  if (!already) emit();
 }
 
 export function close(w) {
@@ -181,7 +184,8 @@ export function close(w) {
   windows.delete(w.key);
   setTimeout(() => w.el.remove(), 180);
   const next = [...windows.values()].filter((x) => !x.minimized).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
-  if (next) focus(next); else emit();
+  if (next) focus(next);
+  emit();
 }
 
 export function minimize(w) {
@@ -196,7 +200,8 @@ export function minimize(w) {
   w.el.classList.add('minimized');
   w.el.classList.remove('focused');
   const next = [...windows.values()].filter((x) => !x.minimized).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
-  if (next) focus(next); else emit();
+  if (next) focus(next);
+  emit();
 }
 
 export function restore(w) {
